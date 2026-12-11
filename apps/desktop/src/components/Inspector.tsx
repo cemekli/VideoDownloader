@@ -287,7 +287,7 @@ function Details({
           </section>
           {suggestions && (
             <ItemTagSuggestions
-              key={item.id}
+              key={`tag-suggestions:${item.id}`}
               client={suggestions}
               itemId={item.id}
               onAccepted={(op) => {
@@ -314,7 +314,7 @@ function Details({
               </li>
             </ul>
           </section>
-          <Notes key={item.id} detail={detail} client={client} onSaved={onSaved} />
+          <Notes key={`notes:${item.id}`} detail={detail} client={client} onSaved={onSaved} />
         </>
       ) : (
         detail.notes && (
@@ -326,8 +326,8 @@ function Details({
           </section>
         )
       )}
-      {transcripts && <Transcripts key={item.id} client={transcripts} itemId={item.id} />}
-      {screenText && detail.assets.length > 0 && <ItemScreenText key={item.id} client={screenText} itemId={item.id} onOpen={actions?.openMoment} />}
+      {transcripts && <Transcripts key={`transcripts:${item.id}`} client={transcripts} itemId={item.id} />}
+      {screenText && detail.assets.length > 0 && <ItemScreenText key={`screen-text:${item.id}`} client={screenText} itemId={item.id} onOpen={actions?.openMoment} />}
       {detail.assets.length > 0 && (
         <section data-testid="inspector-media">
           <h4>Media</h4>
