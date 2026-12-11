@@ -62,12 +62,72 @@ pub const PROVIDERS: &[Platform] = &[
     Platform::Twitch,
 ];
 
+/// A site a session can be connected for: its own row on the Sessions
+/// screen. Most sites are a platform; VK Video (vkvideo.ru) is a second
+/// site of the VK platform with its own sign-in page, because a VK account
+/// signed in on vkvideo.ru is not signed in on vk.com. Its sessions are VK
+/// sessions (they keep all of VK's cookie domains) and are told apart by
+/// their label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Site {
+    /// What the UI sends and shows (`vk`, `vkvideo`, ...).
+    pub key: &'static str,
+    pub platform: Platform,
+    /// The start of the session's label.
+    pub name: &'static str,
+}
+
+/// The VK Video site.
+pub const VK_VIDEO: Site = Site {
+    key: "vkvideo",
+    platform: Platform::Vk,
+    name: "VK Video",
+};
+
+/// The Sessions screen's sites, in its order: every provider, with VK
+/// Video right after VK.
+pub fn sites() -> Vec<Site> {
+    let mut out = Vec::new();
+    for &p in PROVIDERS {
+        out.push(Site {
+            key: p.as_str(),
+            platform: p,
+            name: p.display_name(),
+        });
+        if p == Platform::Vk {
+            out.push(VK_VIDEO);
+        }
+    }
+    out
+}
+
+/// The site a UI key names; `None` for `generic`, `local` and anything
+/// unknown.
+pub fn site(key: &str) -> Option<Site> {
+    sites().into_iter().find(|s| s.key == key)
+}
+
+fn site_or_err(key: &str) -> Result<Site, DomainError> {
+    site(key).ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))
+}
+
+/// The site a stored profile belongs to (from its label; see [`Site`]).
+pub fn site_of(p: &AuthProfile) -> &'static str {
+    if p.provider == VK_VIDEO.platform && p.label.starts_with(&format!("{} · ", VK_VIDEO.name)) {
+        VK_VIDEO.key
+    } else {
+        p.provider.as_str()
+    }
+}
+
 /// What the Sessions list shows of a profile.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDto {
     pub id: String,
     pub provider: Platform,
+    /// The Sessions row it belongs to: the platform, or `vkvideo`.
+    pub site: &'static str,
     pub label: String,
     pub method: Method,
     pub browser: Option<BrowserKind>,
@@ -101,6 +161,7 @@ fn dto(p: &AuthProfile) -> SessionDto {
     SessionDto {
         id: p.id.clone(),
         provider: p.provider,
+        site: site_of(p),
         label: p.label.clone(),
         method: p.method,
         browser: p.browser_kind,
@@ -131,6 +192,8 @@ pub struct SessionOverview {
     pub browser_profiles: Vec<BrowserProfileDto>,
     /// Platforms a session can be connected for.
     pub providers: Vec<Platform>,
+    /// The Sessions screen's rows: every provider, plus `vkvideo`.
+    pub sites: Vec<&'static str>,
     /// Whether this system can keep a cookie file's cookies protected (the
     /// OS secret store; Windows only).
     pub cookie_file_supported: bool,
@@ -160,6 +223,7 @@ fn overview(st: &LibraryState) -> Result<SessionOverview, DomainError> {
             })
             .collect(),
         providers: PROVIDERS.to_vec(),
+        sites: sites().iter().map(|s| s.key).collect(),
         cookie_file_supported: store(st)?.available(),
         app_sign_in_supported: store(st)?.available(),
     })
@@ -193,8 +257,8 @@ pub async fn connect_session<R: Runtime>(
 ) -> Result<SessionDto, DomainError> {
     let a = app.clone();
     let r = blocking(app, move |st| {
-        let platform = auth::provider(&provider)
-            .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
+        let site = site_or_err(&provider)?;
+        let platform = site.platform;
         if BrowserKind::parse(&browser) != Some(BrowserKind::Firefox) {
             // Chrome and Edge on Windows: app-bound encryption (ADR-0023).
             return Err(DomainError::new(
@@ -216,7 +280,7 @@ pub async fn connect_session<R: Runtime>(
                 DomainError::new(ErrorCode::CookieAccessFailed, "session-browser-profile")
             })?
             .to_owned();
-        let label = format!("{} · Firefox ({})", platform.display_name(), found.name);
+        let label = format!("{} · Firefox ({})", site.name, found.name);
         st.get()?.write(|c| {
             let p = auth::create(
                 c,
@@ -298,7 +362,7 @@ pub async fn delete_session<R: Runtime>(app: AppHandle<R>, id: String) -> Result
 fn store_cookies(
     c: &vv_persistence::rusqlite::Connection,
     secrets: &dyn SecretStore,
-    provider: Platform,
+    site: Site,
     method: Method,
     cookies: cookiefile::Filtered,
     ops: &[Operation],
@@ -309,7 +373,8 @@ fn store_cookies(
     } else {
         "cookie file"
     };
-    let label = format!("{} · {how}", provider.display_name());
+    let provider = site.platform;
+    let label = format!("{} · {how}", site.name);
     let p = auth::create(
         c,
         &NewProfile {
@@ -360,23 +425,15 @@ fn cookie_err(e: cookiefile::CookieFileError) -> DomainError {
 pub fn connect_cookie_file(
     c: &vv_persistence::rusqlite::Connection,
     secrets: &dyn SecretStore,
-    provider: Platform,
+    site: Site,
     path: &std::path::Path,
     ops: &[Operation],
     now_ms: i64,
 ) -> Result<SessionDto, DomainError> {
     check_store_and_scope(secrets, ops)?;
     let filtered =
-        cookiefile::read_and_filter(path, provider, now_ms / 1000).map_err(cookie_err)?;
-    store_cookies(
-        c,
-        secrets,
-        provider,
-        Method::CookieFile,
-        filtered,
-        ops,
-        now_ms,
-    )
+        cookiefile::read_and_filter(path, site.platform, now_ms / 1000).map_err(cookie_err)?;
+    store_cookies(c, secrets, site, Method::CookieFile, filtered, ops, now_ms)
 }
 
 /// Connects `provider` to the cookies the in-app sign-in window holds
@@ -385,28 +442,21 @@ pub fn connect_cookie_file(
 pub fn connect_app_cookies(
     c: &vv_persistence::rusqlite::Connection,
     secrets: &dyn SecretStore,
-    provider: Platform,
+    site: Site,
     cookies: &[cookiefile::WebCookie],
     ops: &[Operation],
     now_ms: i64,
 ) -> Result<SessionDto, DomainError> {
     check_store_and_scope(secrets, ops)?;
-    let filtered = cookiefile::from_webview(cookies, provider, now_ms / 1000).map_err(|e| {
-        let reason = match e {
-            cookiefile::CookieFileError::NoCookiesForSite => "session-app-not-signed-in",
-            other => other.reason(),
-        };
-        DomainError::new(ErrorCode::InputRejected, reason).with_detail("reason", reason)
-    })?;
-    store_cookies(
-        c,
-        secrets,
-        provider,
-        Method::AppProfile,
-        filtered,
-        ops,
-        now_ms,
-    )
+    let filtered =
+        cookiefile::from_webview(cookies, site.platform, now_ms / 1000).map_err(|e| {
+            let reason = match e {
+                cookiefile::CookieFileError::NoCookiesForSite => "session-app-not-signed-in",
+                other => other.reason(),
+            };
+            DomainError::new(ErrorCode::InputRejected, reason).with_detail("reason", reason)
+        })?;
+    store_cookies(c, secrets, site, Method::AppProfile, filtered, ops, now_ms)
 }
 
 /// Connects `provider` to a cookie file the user picks in a dialog. `None`
@@ -421,8 +471,7 @@ pub async fn connect_session_file<R: Runtime>(
     use tauri_plugin_dialog::DialogExt;
     let a = app.clone();
     let r = blocking(app.clone(), move |st| {
-        let platform = auth::provider(&provider)
-            .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
+        let site = site_or_err(&provider)?;
         let ops = parse_ops(&scope)?;
         let s = store(st)?;
         if !s.available() {
@@ -439,7 +488,7 @@ pub async fn connect_session_file<R: Runtime>(
             return Ok(None);
         };
         st.get()?
-            .write(|c| connect_cookie_file(c, s.as_ref(), platform, &path, &ops, now()))
+            .write(|c| connect_cookie_file(c, s.as_ref(), site, &path, &ops, now()))
             .map(Some)
     })
     .await;
@@ -517,8 +566,11 @@ pub async fn verify_session<R: Runtime>(
 /// The page where the user signs in, in their own browser (§9.3 "güvenli
 /// yönlendirme"). A fixed https address per platform; nothing from the
 /// webview reaches the URL.
-pub fn sign_in_url(p: Platform) -> Option<&'static str> {
-    Some(match p {
+pub fn sign_in_url(site: Site) -> Option<&'static str> {
+    if site == VK_VIDEO {
+        return Some("https://vkvideo.ru/");
+    }
+    Some(match site.platform {
         Platform::Reddit => "https://www.reddit.com/login/",
         Platform::Vk => "https://vk.com/",
         Platform::Youtube => "https://accounts.google.com/ServiceLogin?service=youtube",
@@ -541,7 +593,7 @@ pub async fn open_sign_in<R: Runtime>(
 ) -> Result<(), DomainError> {
     blocking(app, move |st| {
         crate::data_commands::ensure_online(&st.get()?.reader()?)?;
-        let url = auth::provider(&provider)
+        let url = site(&provider)
             .and_then(sign_in_url)
             .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
         tauri_plugin_opener::open_url(url, None::<&str>).map_err(|_| internal("open-sign-in"))
@@ -563,9 +615,8 @@ pub async fn start_app_sign_in<R: Runtime>(
     app: AppHandle<R>,
     provider: String,
 ) -> Result<(), DomainError> {
-    let platform = auth::provider(&provider)
-        .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
-    let url = sign_in_url(platform)
+    let site = site_or_err(&provider)?;
+    let url = sign_in_url(site)
         .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
     blocking(app.clone(), move |st| {
         crate::data_commands::ensure_online(&st.get()?.reader()?)?;
@@ -579,10 +630,7 @@ pub async fn start_app_sign_in<R: Runtime>(
     let url: tauri::Url = url.parse().map_err(|_| internal("sign-in-url"))?;
     let mut b =
         tauri::WebviewWindowBuilder::new(&app, SIGN_IN_WINDOW, tauri::WebviewUrl::External(url))
-            .title(format!(
-                "Sign in to {} · VideoVault",
-                platform.display_name()
-            ))
+            .title(format!("Sign in to {} · VideoVault", site.name))
             .inner_size(520.0, 760.0)
             .incognito(true)
             // https pages, plus the blank and blob frames sign-in and
@@ -619,8 +667,7 @@ pub async fn finish_app_sign_in<R: Runtime>(
     provider: String,
     scope: Vec<String>,
 ) -> Result<SessionDto, DomainError> {
-    let platform = auth::provider(&provider)
-        .ok_or_else(|| DomainError::new(ErrorCode::InputRejected, "session-provider"))?;
+    let site = site_or_err(&provider)?;
     let ops = parse_ops(&scope)?;
     let w = app.get_webview_window(SIGN_IN_WINDOW).ok_or_else(|| {
         DomainError::new(ErrorCode::InputRejected, "session-app-closed")
@@ -654,7 +701,7 @@ pub async fn finish_app_sign_in<R: Runtime>(
     let r = blocking(app.clone(), move |st| {
         let s = store(st)?;
         st.get()?
-            .write(|c| connect_app_cookies(c, s.as_ref(), platform, &cookies, &ops, now()))
+            .write(|c| connect_app_cookies(c, s.as_ref(), site, &cookies, &ops, now()))
     })
     .await;
     if r.is_ok() {
@@ -680,6 +727,10 @@ mod tests {
     use super::*;
     use vv_persistence::{Database, OpenOptions};
 
+    fn st(key: &str) -> Site {
+        site(key).unwrap()
+    }
+
     const FILE: &str = "# Netscape HTTP Cookie File\n\
 .vk.com\tTRUE\t/\tTRUE\t0\tremixsid\tVK-CANARY-91\n\
 .reddit.com\tTRUE\t/\tTRUE\t0\treddit_session\tOTHER-SITE\n";
@@ -693,7 +744,7 @@ mod tests {
         std::fs::write(&file, FILE).unwrap();
         let c = db.writer();
         let ops = [Operation::Metadata, Operation::Download, Operation::Verify];
-        let s = connect_cookie_file(c, &store, Platform::Vk, &file, &ops, 1_000).unwrap();
+        let s = connect_cookie_file(c, &store, st("vk"), &file, &ops, 1_000).unwrap();
         assert_eq!(s.method, Method::CookieFile);
         assert!(s.has_cookies);
         assert_eq!(s.browser_profile, None);
@@ -712,13 +763,13 @@ mod tests {
 
         // A file without the site's cookies, no consent, no secure store:
         // refused, and nothing is left behind.
-        let e = connect_cookie_file(c, &store, Platform::Twitch, &file, &ops, 2_000).unwrap_err();
+        let e = connect_cookie_file(c, &store, st("twitch"), &file, &ops, 2_000).unwrap_err();
         assert_eq!(e.code, ErrorCode::InputRejected);
-        assert!(connect_cookie_file(c, &store, Platform::Vk, &file, &[], 3_000).is_err());
+        assert!(connect_cookie_file(c, &store, st("vk"), &file, &[], 3_000).is_err());
         let e = connect_cookie_file(
             c,
             &vv_secrets::UnavailableStore,
-            Platform::Vk,
+            st("vk"),
             &file,
             &ops,
             4_000,
@@ -750,7 +801,7 @@ mod tests {
             cookie(".vk.com", "VK-CANARY-77"),
             cookie(".google.com", "OTHER-SITE"),
         ];
-        let s = connect_app_cookies(c, &store, Platform::Vk, &jar, &ops, 1_000).unwrap();
+        let s = connect_app_cookies(c, &store, st("vk"), &jar, &ops, 1_000).unwrap();
         assert_eq!(s.method, Method::AppProfile);
         assert_eq!(s.label, "VK · in-app sign-in");
         assert!(s.has_cookies);
@@ -767,17 +818,17 @@ mod tests {
 
         // Not signed in yet (no cookie of the site), no consent, no secure
         // store: refused, and nothing is left behind.
-        let e = connect_app_cookies(c, &store, Platform::Reddit, &jar, &ops, 2_000).unwrap_err();
+        let e = connect_app_cookies(c, &store, st("reddit"), &jar, &ops, 2_000).unwrap_err();
         assert_eq!(e.code, ErrorCode::InputRejected);
         assert_eq!(
             e.safe_details.get("reason").map(String::as_str),
             Some("session-app-not-signed-in")
         );
-        assert!(connect_app_cookies(c, &store, Platform::Vk, &jar, &[], 3_000).is_err());
+        assert!(connect_app_cookies(c, &store, st("vk"), &jar, &[], 3_000).is_err());
         let e = connect_app_cookies(
             c,
             &vv_secrets::UnavailableStore,
-            Platform::Vk,
+            st("vk"),
             &jar,
             &ops,
             4_000,
@@ -790,11 +841,57 @@ mod tests {
 
     #[test]
     fn sign_in_pages_are_fixed_https_addresses() {
-        for p in PROVIDERS {
-            let u = sign_in_url(*p).unwrap();
+        for s in sites() {
+            let u = sign_in_url(s).unwrap();
             assert!(u.starts_with("https://"), "{u}");
             vv_domain::url_policy::validate_capture_url(u).unwrap();
         }
-        assert_eq!(sign_in_url(Platform::Generic), None);
+        assert_eq!(sign_in_url(st("vkvideo")), Some("https://vkvideo.ru/"));
+        assert_eq!(sign_in_url(st("vk")), Some("https://vk.com/"));
+        assert_eq!(site("generic"), None);
+        assert_eq!(site("local"), None);
+    }
+
+    #[test]
+    fn vk_video_is_its_own_row_of_the_vk_platform() {
+        let keys: Vec<_> = sites().iter().map(|s| s.key).collect();
+        let vk = keys.iter().position(|k| *k == "vk").unwrap();
+        assert_eq!(keys[vk + 1], "vkvideo");
+        assert_eq!(keys.len(), PROVIDERS.len() + 1);
+
+        // Signed in on vkvideo.ru: a VK session (all VK cookie domains are
+        // kept) named and shown as VK Video; a vk.com one stays VK.
+        let d = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&d.path().join("l.sqlite"), &OpenOptions::default()).unwrap();
+        let store = vv_secrets::MemoryStore::new();
+        let c = db.writer();
+        let ops = [Operation::Download];
+        let cookie = |domain: &str, value: &str| cookiefile::WebCookie {
+            domain: domain.into(),
+            host_only: false,
+            path: "/".into(),
+            secure: true,
+            http_only: true,
+            expires: 0,
+            name: "remixnsid".into(),
+            value: value.into(),
+        };
+        let jar = [cookie(".vkvideo.ru", "VKV-1"), cookie(".vk.com", "VK-2")];
+        let v = connect_app_cookies(c, &store, st("vkvideo"), &jar, &ops, 1_000).unwrap();
+        assert_eq!(v.provider, Platform::Vk);
+        assert_eq!(v.site, "vkvideo");
+        assert_eq!(v.label, "VK Video · in-app sign-in");
+        let kept = auth::read_secret(c, &store, &v.id, Operation::Download).unwrap();
+        let kept = String::from_utf8(kept.expose().to_vec()).unwrap();
+        assert!(kept.contains("VKV-1") && kept.contains("VK-2"));
+        let k = connect_app_cookies(c, &store, st("vk"), &jar, &ops, 2_000).unwrap();
+        assert_eq!((k.provider, k.site), (Platform::Vk, "vk"));
+        // Both are VK sessions a VK download can use.
+        assert_eq!(
+            auth::usable_for(c, Platform::Vk, Operation::Download)
+                .unwrap()
+                .len(),
+            2
+        );
     }
 }

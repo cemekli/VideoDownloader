@@ -766,11 +766,15 @@ export interface DownloadClient {
 /** §12.2 session states. */
 export type SessionState = "not_connected" | "needs_verification" | "session_available" | "expired" | "unsupported";
 export type SessionOperation = "metadata" | "download" | "verify";
+/** A row of the Sessions screen: a platform, or `vkvideo` (VK Video, a second VK site with its own sign-in on vkvideo.ru). */
+export type SessionSite = Platform | "vkvideo";
 
 /** An authorized session (F5). The browser profile's folder never reaches the UI. */
 export interface SessionDto {
   id: string;
   provider: Platform;
+  /** The Sessions row it belongs to (`vkvideo` for a VK session signed in on vkvideo.ru). */
+  site: SessionSite;
   label: string;
   method: "browser_cookies" | "cookie_file" | "app_profile";
   browser: string | null;
@@ -795,6 +799,8 @@ export interface SessionOverview {
   sessions: SessionDto[];
   browserProfiles: BrowserProfileDto[];
   providers: Platform[];
+  /** The Sessions screen's rows: every provider, plus `vkvideo`. */
+  sites: SessionSite[];
   /** This system keeps a cookie file's cookies in the OS secret store (Windows). */
   cookieFileSupported: boolean;
   /** The in-app sign-in window can be used (F5.7; same secret store, so Windows). */
@@ -826,18 +832,18 @@ export interface VerifyDto {
 /** Sessions (F5.2–F5.5, F5.7): connect a Firefox profile, a cookie file or the in-app sign-in to a platform with explicit consent. */
 export interface SessionClient {
   listSessions(): Promise<SessionOverview>;
-  connectSession(provider: Platform, browser: "firefox", browserProfile: string, scope: SessionOperation[]): Promise<SessionDto>;
+  connectSession(provider: SessionSite, browser: "firefox", browserProfile: string, scope: SessionOperation[]): Promise<SessionDto>;
   /** Opens a file dialog in the backend; `null` when it was closed. The file's path never reaches the UI. */
-  connectSessionFile(provider: Platform, scope: SessionOperation[]): Promise<SessionDto | null>;
+  connectSessionFile(provider: SessionSite, scope: SessionOperation[]): Promise<SessionDto | null>;
   /** Opens the in-app sign-in window on the site's sign-in page (F5.7). It has no access to the app. */
-  startAppSignIn(provider: Platform): Promise<void>;
+  startAppSignIn(provider: SessionSite): Promise<void>;
   /** Keeps the site's cookies from the sign-in window as a session and closes the window. */
-  finishAppSignIn(provider: Platform, scope: SessionOperation[]): Promise<SessionDto>;
+  finishAppSignIn(provider: SessionSite, scope: SessionOperation[]): Promise<SessionDto>;
   cancelAppSignIn(): Promise<void>;
   reconnectSession(id: string, scope: SessionOperation[]): Promise<SessionDto>;
   verifySession(id: string): Promise<VerifyDto>;
   /** Opens the platform's sign-in page in the user's browser. */
-  openSignIn(provider: Platform): Promise<void>;
+  openSignIn(provider: SessionSite): Promise<void>;
   setSessionConsent(id: string, scope: SessionOperation[]): Promise<SessionDto>;
   clearSession(id: string): Promise<SessionDto>;
   deleteSession(id: string): Promise<void>;

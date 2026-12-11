@@ -9,6 +9,7 @@ export const en = {
   "platform.tiktok": "TikTok",
   "platform.x": "X",
   "platform.vk": "VK",
+  "platform.vkvideo": "VK Video",
   "platform.dailymotion": "Dailymotion",
   "platform.twitch": "Twitch",
   "platform.reddit": "Reddit",

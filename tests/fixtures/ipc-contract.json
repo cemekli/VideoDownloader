@@ -1555,6 +1555,7 @@
           {
             "id": "00000000-0000-4000-8000-00000000c001",
             "provider": "reddit",
+            "site": "reddit",
             "label": "Reddit · Firefox (default-release)",
             "method": "browser_cookies",
             "browser": "firefox",
@@ -1588,6 +1589,18 @@
           "dailymotion",
           "twitch"
         ],
+        "sites": [
+          "reddit",
+          "vk",
+          "vkvideo",
+          "youtube",
+          "facebook",
+          "instagram",
+          "tiktok",
+          "x",
+          "dailymotion",
+          "twitch"
+        ],
         "cookieFileSupported": true,
         "appSignInSupported": true
       }
@@ -1605,6 +1618,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c001",
         "provider": "reddit",
+        "site": "reddit",
         "label": "Reddit · Firefox (default-release)",
         "method": "browser_cookies",
         "browser": "firefox",
@@ -1629,6 +1643,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c001",
         "provider": "reddit",
+        "site": "reddit",
         "label": "Reddit · Firefox (default-release)",
         "method": "browser_cookies",
         "browser": "firefox",
@@ -1649,6 +1664,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c001",
         "provider": "reddit",
+        "site": "reddit",
         "label": "Reddit · Firefox (default-release)",
         "method": "browser_cookies",
         "browser": "firefox",
@@ -1678,6 +1694,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c002",
         "provider": "vk",
+        "site": "vk",
         "label": "VK · cookie file",
         "method": "cookie_file",
         "browser": null,
@@ -1705,6 +1722,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c001",
         "provider": "reddit",
+        "site": "reddit",
         "label": "Reddit · Firefox (default-release)",
         "method": "browser_cookies",
         "browser": "firefox",
@@ -1729,6 +1747,7 @@
         "session": {
           "id": "00000000-0000-4000-8000-00000000c001",
           "provider": "reddit",
+          "site": "reddit",
           "label": "Reddit · Firefox (default-release)",
           "method": "browser_cookies",
           "browser": "firefox",
@@ -1771,6 +1790,7 @@
       "response": {
         "id": "00000000-0000-4000-8000-00000000c003",
         "provider": "vk",
+        "site": "vk",
         "label": "VK · in-app sign-in",
         "method": "app_profile",
         "browser": null,
