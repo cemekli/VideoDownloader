@@ -766,6 +766,10 @@ fn organize_commands_match_contract_shape() {
     let tag = sb["tags"][0]["id"].clone();
     let mut rules = c["commands"]["save_smart_collection"]["args"]["rules"].clone();
     rules["tagIds"] = json!([tag]);
+    // The library item is added at a fixed time (Nov 2026), so the contract's
+    // "last 30 days" stopped matching once that date was 30 days ago. A wide
+    // window keeps the rule in the query without depending on today's date.
+    rules["addedWithinDays"] = json!(3650);
     let smart = ok(
         &w,
         "save_smart_collection",
