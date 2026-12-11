@@ -8,7 +8,8 @@
 //! - releases expired leases (`reclaim_expired`);
 //! - claims ready jobs per pool and runs each on its own thread. Pool
 //!   limits are §13.3's starting values: 3 metadata, 2 downloads, 1 storage
-//!   move. `claim` counts running jobs in the database, so the limit holds
+//!   move. The download limit is the user's `concurrent_downloads` setting
+//!   (2, 4, 6 or 8), read on every pass. `claim` counts running jobs in the database, so the limit holds
 //!   across restarts.
 //!
 //! Offline Mode is mirrored into the context: running network jobs stop
@@ -232,7 +233,11 @@ fn tick<S: Store>(cx: &Arc<Context<S>>) {
 
 fn claim_all<S: Store>(cx: &Arc<Context<S>>) -> Vec<std::thread::JoinHandle<()>> {
     let mut out = Vec::new();
+    let downloads = cx
+        .store
+        .read(|c| vv_persistence::settings::concurrent_downloads(c).map_or(2, usize::from));
     for (kinds, max) in POOLS {
+        let max = &pool_limit(kinds, *max, downloads);
         loop {
             let now = cx.now();
             let offline = cx.is_offline();
@@ -256,6 +261,15 @@ fn claim_all<S: Store>(cx: &Arc<Context<S>>) -> Vec<std::thread::JoinHandle<()>>
         }
     }
     out
+}
+
+/// The running limit of a pool: the download pool follows the setting.
+fn pool_limit(kinds: &[JobKind], default: usize, downloads: usize) -> usize {
+    if kinds == [JobKind::Download] {
+        downloads
+    } else {
+        default
+    }
 }
 
 /// Staging folders of jobs that no longer exist or succeeded are ours and

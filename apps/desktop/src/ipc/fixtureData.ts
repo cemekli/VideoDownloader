@@ -6,7 +6,7 @@
 import contract from "@fixtures/ipc-contract.json";
 import { IpcError } from "./errors";
 import { fixtureAssetId, type FixtureLibrary, type FixtureRecord, type FixtureScenario } from "./fixture";
-import type { BackupDto, DataClient, PlaybackState, Settings, StorageOverview } from "./types";
+import { CONCURRENT_DOWNLOADS, type BackupDto, type DataClient, type PlaybackState, type Settings, type StorageOverview } from "./types";
 
 /** Which matrix file stands in for a fixture file name, and its codec. */
 const MEDIA: Record<string, { file: string; codec: string }> = {
@@ -61,6 +61,7 @@ export function createFixtureData(records: FixtureRecord[], scenario: FixtureSce
     },
     async updateSettings(patch) {
       if (patch.locale && patch.locale !== "en") throw err("INPUT_REJECTED", "settings-invalid");
+      if (patch.concurrentDownloads !== undefined && !CONCURRENT_DOWNLOADS.includes(patch.concurrentDownloads)) throw err("INPUT_REJECTED", "settings-invalid");
       settings = { ...settings, ...patch };
       return { ...settings };
     },

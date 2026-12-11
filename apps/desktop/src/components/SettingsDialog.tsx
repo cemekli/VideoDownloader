@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorCode } from "../ipc/errors";
-import type { BackendClient, BackupDto, BackupPreview, PendingImport, Settings, SettingsPatch, StorageOverview, StorageRootDto, StorageUsage, Theme, ToolStatus } from "../ipc/types";
+import { CONCURRENT_DOWNLOADS, type BackendClient, type BackupDto, type BackupPreview, type ConcurrentDownloads, type PendingImport, type Settings, type SettingsPatch, type StorageOverview, type StorageRootDto, type StorageUsage, type Theme, type ToolStatus } from "../ipc/types";
 import { formatBytes } from "../format";
 import { formatDateTime, t, tn, type MessageKey } from "../i18n";
 import { errorMessage } from "../labels";
@@ -152,8 +152,9 @@ export function LegalNotice() {
 }
 
 /**
- * Settings (STATE.md F2.5–F2.8): appearance, Offline Mode, updates, media
- * folder, export/import, backups and About.
+ * Settings (STATE.md F2.5–F2.8): appearance, Offline Mode, updates,
+ * downloads at once, media folder, export/import, backups and About. Each
+ * section is its own card.
  */
 export function SettingsDialog({
   client,
@@ -255,6 +256,23 @@ export function SettingsDialog({
             ))}
           </fieldset>
           <p className="muted small">{t("settings.updates.help")}</p>
+        </section>
+
+        <section aria-labelledby="set-downloads">
+          <h3 id="set-downloads">{t("settings.downloads")}</h3>
+          <label className="field">
+            <span>{t("settings.concurrent")}</span>
+            <select value={settings.concurrentDownloads} onChange={(e) => void onSettings({ concurrentDownloads: Number(e.target.value) as ConcurrentDownloads })} aria-describedby="concurrent-help" data-testid="settings-concurrent">
+              {CONCURRENT_DOWNLOADS.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p id="concurrent-help" className="muted small">
+            {t("settings.concurrent.help")}
+          </p>
         </section>
 
         <section aria-labelledby="set-sessions">

@@ -60,12 +60,20 @@ pub struct Settings {
     pub active_download_root_id: Option<String>,
     /// CPU limit for local transcription (F6.6).
     pub transcription_cpu: CpuUse,
+    /// Downloads that run at once (§13.3); one of
+    /// [`CONCURRENT_DOWNLOADS`]. The rest wait in the queue.
+    pub concurrent_downloads: u8,
 }
+
+/// Choices for `concurrent_downloads`; the first is the default (§13.3's
+/// starting value).
+pub const CONCURRENT_DOWNLOADS: &[u8] = &[2, 4, 6, 8];
 
 impl Settings {
     pub fn defaults() -> Self {
         Settings {
             locale: "en".into(),
+            concurrent_downloads: CONCURRENT_DOWNLOADS[0],
             ..Default::default()
         }
     }
@@ -80,6 +88,7 @@ pub struct SettingsPatch {
     pub update_check: Option<UpdateCheck>,
     pub locale: Option<String>,
     pub transcription_cpu: Option<CpuUse>,
+    pub concurrent_downloads: Option<u8>,
 }
 
 /// Locales the UI has messages for.
@@ -93,6 +102,7 @@ const ONBOARDING: &str = "onboarding_completed_at";
 const LEGAL: &str = "legal_ack_at";
 const DOWNLOAD_ROOT: &str = "active_download_root_id";
 const TRANSCRIPTION_CPU: &str = "transcription_cpu";
+const CONCURRENT: &str = "concurrent_downloads";
 const EMBEDDING_API: &str = "embedding_api";
 const SUGGEST_API: &str = "suggest_api";
 
@@ -188,6 +198,9 @@ pub fn get(c: &Connection) -> Result<Settings> {
         legal_ack_at: read(c, LEGAL)?.flatten(),
         active_download_root_id: read(c, DOWNLOAD_ROOT)?.flatten(),
         transcription_cpu: read(c, TRANSCRIPTION_CPU)?.unwrap_or(d.transcription_cpu),
+        concurrent_downloads: read::<u8>(c, CONCURRENT)?
+            .filter(|n| CONCURRENT_DOWNLOADS.contains(n))
+            .unwrap_or(d.concurrent_downloads),
     })
 }
 
@@ -211,7 +224,20 @@ pub fn update(c: &Connection, patch: &SettingsPatch, now_ms: i64) -> Result<Sett
     if let Some(v) = patch.transcription_cpu {
         write(c, TRANSCRIPTION_CPU, &v, now_ms)?;
     }
+    if let Some(v) = patch.concurrent_downloads {
+        if !CONCURRENT_DOWNLOADS.contains(&v) {
+            return Err(LibraryError::Invalid("concurrent downloads"));
+        }
+        write(c, CONCURRENT, &v, now_ms)?;
+    }
     get(c)
+}
+
+/// How many downloads may run at once (the scheduler reads it each pass).
+pub fn concurrent_downloads(c: &Connection) -> Result<u8> {
+    Ok(read::<u8>(c, CONCURRENT)?
+        .filter(|n| CONCURRENT_DOWNLOADS.contains(n))
+        .unwrap_or(CONCURRENT_DOWNLOADS[0]))
 }
 
 pub fn offline_mode(c: &Connection) -> Result<bool> {
@@ -297,7 +323,33 @@ mod tests {
             update_check: None,
             locale: Some("xx".into()),
             transcription_cpu: None,
+            concurrent_downloads: None,
         };
         assert!(update(c, &p, 1).is_err());
+    }
+
+    #[test]
+    fn concurrent_downloads_takes_only_the_offered_choices() {
+        let (_d, mut db) = db();
+        let c = db.writer();
+        assert_eq!(get(c).unwrap().concurrent_downloads, 2);
+        assert_eq!(concurrent_downloads(c).unwrap(), 2);
+        let p: SettingsPatch =
+            serde_json::from_value(serde_json::json!({ "concurrentDownloads": 6 })).unwrap();
+        assert_eq!(update(c, &p, 1).unwrap().concurrent_downloads, 6);
+        assert_eq!(concurrent_downloads(c).unwrap(), 6);
+        for bad in [0, 3, 9] {
+            let p: SettingsPatch =
+                serde_json::from_value(serde_json::json!({ "concurrentDownloads": bad })).unwrap();
+            assert!(update(c, &p, 2).is_err());
+        }
+        assert_eq!(concurrent_downloads(c).unwrap(), 6);
+        // A value written by hand that is not a choice reads as the default.
+        c.execute(
+            "UPDATE app_setting SET value = '5' WHERE key = 'concurrent_downloads'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get(c).unwrap().concurrent_downloads, 2);
     }
 }
