@@ -7,7 +7,7 @@
 import contract from "@fixtures/ipc-contract.json";
 import { IpcError } from "./errors";
 import type { FixtureRecord, FixtureScenario } from "./fixture";
-import type { BrowserProfileDto, DownloadClient, DownloadOptions, JobChanged, JobDto, Platform, PresetId, SessionClient, SessionDto, StorageRootDto, StorageUsage, ToolStatus, VerifyDto, VerifyOutcome } from "./types";
+import type { BrowserProfileDto, DownloadClient, DownloadOptions, JobChanged, JobDto, Platform, PresetId, SessionClient, SessionDto, SessionSite, StorageRootDto, StorageUsage, ToolStatus, VerifyDto, VerifyOutcome } from "./types";
 
 const MB = 1024 * 1024;
 const PRESETS: PresetId[] = ["best", "1080", "720", "audio"];
@@ -42,12 +42,15 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
 
   const sessions: SessionDto[] = [];
   // The site the in-app sign-in window is open on (F5.7); the fixture acts as if the user signed in there.
-  let signInWindow: Platform | null = null;
+  let signInWindow: SessionSite | null = null;
   const browserProfiles: BrowserProfileDto[] = [
     { browser: "firefox", name: "default-release", isDefault: true, hasCookies: true },
     { browser: "firefox", name: "work", isDefault: false, hasCookies: false },
   ];
   const NEEDS_LOGIN = new Set<string>(scenario === "login-required" ? ["instagram", "vk", "reddit"] : []);
+  // A site's platform and session label name (VK Video is a VK site).
+  const siteOf = (site: SessionSite): { provider: Platform; name: string } =>
+    site === "vkvideo" ? { provider: "vk", name: "VK Video" } : { provider: site, name: site.charAt(0).toUpperCase() + site.slice(1) };
   const sessionFor = (platform: string | null) =>
     sessions.find((x) => x.provider === platform && x.consent.includes("download") && x.state !== "not_connected" && x.state !== "unsupported");
   const emit = (j: JobDto) => listeners.forEach((cb) => cb({ jobId: j.id, itemId: j.itemId }));
@@ -225,16 +228,17 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
   };
   const sessionClient: SessionClient = {
     async listSessions() {
-      return structuredClone({ sessions, browserProfiles, providers: contract.commands.list_sessions.response.providers as Platform[], cookieFileSupported: true, appSignInSupported: true });
+      return structuredClone({ sessions, browserProfiles, providers: contract.commands.list_sessions.response.providers as Platform[], sites: contract.commands.list_sessions.response.sites as SessionSite[], cookieFileSupported: true, appSignInSupported: true });
     },
     async connectSession(provider, browser, browserProfile, scope) {
       if (browser !== "firefox" || provider === "generic" || provider === "local") throw err("INPUT_REJECTED", "connect_session");
       if (!browserProfiles.some((b) => b.name === browserProfile)) throw err("COOKIE_ACCESS_FAILED", "connect_session");
       if (scope.length === 0) throw err("INPUT_REJECTED", "connect_session");
-      const name = provider.charAt(0).toUpperCase() + provider.slice(1);
+      const { provider: platform, name } = siteOf(provider);
       const x: SessionDto = {
         id: `00000000-0000-4000-8000-${String(0xd000 + ++seq).padStart(12, "0")}`,
-        provider,
+        provider: platform,
+        site: provider,
         label: `${name} · Firefox (${browserProfile})`,
         method: "browser_cookies",
         browser: "firefox",
@@ -246,17 +250,18 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
         hasCookies: false,
       };
       sessions.push(x);
-      resume(provider);
+      resume(platform);
       return structuredClone(x);
     },
     // The fixture has no file dialog: it acts as if the user picked a file
     // with the site's cookies.
     async connectSessionFile(provider, scope) {
       if (provider === "generic" || provider === "local" || scope.length === 0) throw err("INPUT_REJECTED", "connect_session_file");
-      const name = provider.charAt(0).toUpperCase() + provider.slice(1);
+      const { provider: platform, name } = siteOf(provider);
       const x: SessionDto = {
         id: `00000000-0000-4000-8000-${String(0xd000 + ++seq).padStart(12, "0")}`,
-        provider,
+        provider: platform,
+        site: provider,
         label: `${name} · cookie file`,
         method: "cookie_file",
         browser: null,
@@ -268,7 +273,7 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
         hasCookies: true,
       };
       sessions.push(x);
-      resume(provider);
+      resume(platform);
       return structuredClone(x);
     },
     async startAppSignIn(provider) {
@@ -279,10 +284,11 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
       if (signInWindow !== provider) throw err("INPUT_REJECTED", "finish_app_sign_in", "session-app-closed");
       if (scope.length === 0) throw err("INPUT_REJECTED", "finish_app_sign_in");
       signInWindow = null;
-      const name = provider.charAt(0).toUpperCase() + provider.slice(1);
+      const { provider: platform, name } = siteOf(provider);
       const x: SessionDto = {
         id: `00000000-0000-4000-8000-${String(0xd000 + ++seq).padStart(12, "0")}`,
-        provider,
+        provider: platform,
+        site: provider,
         label: `${name} · in-app sign-in`,
         method: "app_profile",
         browser: null,
@@ -294,7 +300,7 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
         hasCookies: true,
       };
       sessions.push(x);
-      resume(provider);
+      resume(platform);
       return structuredClone(x);
     },
     async cancelAppSignIn() {

@@ -120,6 +120,36 @@ describe("Sessions screen", () => {
     await expect(client.finishAppSignIn("vk", ["download"])).rejects.toMatchObject({ domain: { safeDetails: { reason: "session-app-closed" } } });
   });
 
+  it("VK Video (vkvideo.ru) is its own site: signing in there leaves the VK row free", async () => {
+    const user = userEvent.setup();
+    const client = createFixtureClient(undefined, "login-required");
+    render(<App client={client} />);
+    const s = await openSessions(user);
+    const ids = within(s)
+      .getAllByTestId("session-site")
+      .map((r) => r.dataset.provider);
+    expect(ids.slice(ids.indexOf("vk"), ids.indexOf("vk") + 2)).toEqual(["vk", "vkvideo"]);
+    const vkv = within(s).getAllByTestId("session-site").find((r) => r.dataset.provider === "vkvideo")!;
+    expect(vkv).toHaveTextContent("VK Video");
+    await user.click(within(vkv).getByTestId("session-site-connect"));
+    const dialog = await screen.findByTestId("session-dialog");
+    expect(within(dialog).getByTestId("session-provider")).toHaveValue("vkvideo");
+    await user.click(within(dialog).getByTestId("session-method-app"));
+    await user.click(within(dialog).getByTestId("session-consent"));
+    await user.click(within(dialog).getByTestId("session-connect-submit"));
+    expect(await within(dialog).findByTestId("session-app-waiting-text")).toHaveTextContent("Sign in to VK Video in the window that opened");
+    await user.click(within(dialog).getByTestId("session-app-done"));
+    await waitFor(() => expect(screen.queryByTestId("session-dialog")).toBeNull());
+    const row = await within(s).findByTestId("session");
+    expect(row).toHaveAttribute("data-provider", "vkvideo");
+    expect(row).toHaveTextContent("VK Video");
+    // It is a VK session underneath; the VK (vk.com) row can still be connected.
+    expect((await client.listSessions()).sessions[0]?.provider).toBe("vk");
+    const left = within(s).getAllByTestId("session-site").map((r) => r.dataset.provider);
+    expect(left).toContain("vk");
+    expect(left).not.toContain("vkvideo");
+  });
+
   it("consent can be narrowed; Clear withdraws it; Reconnect brings a Firefox session back; Remove deletes it", async () => {
     const user = userEvent.setup();
     const client = createFixtureClient(undefined, "login-required");

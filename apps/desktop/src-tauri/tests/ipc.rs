@@ -1502,6 +1502,9 @@ fn session_commands_match_contract_and_never_show_the_folder() {
         .as_array()
         .unwrap()
         .contains(&json!("generic")));
+    // VK Video (vkvideo.ru) is a site of its own, right after VK.
+    assert_eq!(l["sites"], spec("list_sessions")["sites"]);
+    assert_eq!(s0["site"], "reddit");
 
     let n = ok(
         &w,

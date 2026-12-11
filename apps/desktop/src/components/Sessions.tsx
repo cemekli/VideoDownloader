@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorCode, IpcError } from "../ipc/errors";
-import type { Platform, SessionClient, SessionDto, SessionOperation, SessionOverview, VerifyOutcome } from "../ipc/types";
+import type { Platform, SessionClient, SessionDto, SessionOperation, SessionOverview, SessionSite, VerifyOutcome } from "../ipc/types";
 import { formatDateTime, t, type MessageKey } from "../i18n";
 import { errorMessage } from "../labels";
 import { Modal } from "./Modal";
@@ -42,12 +42,12 @@ export function ConnectSession({
 }: {
   client: SessionClient;
   overview: SessionOverview;
-  provider?: Platform | null;
+  provider?: SessionSite | null;
   notify: Notify;
   onConnected: (s: SessionDto) => void;
 }) {
   const profiles = overview.browserProfiles;
-  const [provider, setProvider] = useState<Platform>(initialProvider && overview.providers.includes(initialProvider) ? initialProvider : (overview.providers[0] ?? "reddit"));
+  const [provider, setProvider] = useState<SessionSite>(initialProvider && overview.sites.includes(initialProvider) ? initialProvider : (overview.sites[0] ?? "reddit"));
   const [method, setMethod] = useState<ConnectMethod>(profiles.length > 0 || !overview.cookieFileSupported ? "firefox" : "file");
   const [profile, setProfile] = useState(profiles.find((p) => p.isDefault)?.name ?? profiles[0]?.name ?? "");
   const [ops, setOps] = useState<SessionOperation[]>(OPS);
@@ -68,7 +68,7 @@ export function ConnectSession({
     try {
       const s = await client.finishAppSignIn(provider, ops);
       setWaiting(false);
-      notify(t("sessions.connected_app", { site: platformName(s.provider) }));
+      notify(t("sessions.connected_app", { site: platformName(s.site) }));
       onConnected(s);
     } catch (e) {
       if (e instanceof IpcError && e.domain?.safeDetails?.reason === "session-app-closed") setWaiting(false);
@@ -93,7 +93,7 @@ export function ConnectSession({
       }
       const s = method === "firefox" ? await client.connectSession(provider, "firefox", profile, ops) : await client.connectSessionFile(provider, ops);
       if (!s) return; // The file dialog was closed.
-      notify(t(method === "file" ? "sessions.connected_file" : "sessions.connected", { site: platformName(s.provider) }));
+      notify(t(method === "file" ? "sessions.connected_file" : "sessions.connected", { site: platformName(s.site) }));
       onConnected(s);
     } catch (e) {
       notify(connectError(e), "error");
@@ -128,8 +128,8 @@ export function ConnectSession({
     >
       <label className="field">
         <span>{t("sessions.site")}</span>
-        <select value={provider} onChange={(e) => setProvider(e.target.value as Platform)} data-testid="session-provider">
-          {overview.providers.map((p) => (
+        <select value={provider} onChange={(e) => setProvider(e.target.value as SessionSite)} data-testid="session-provider">
+          {overview.sites.map((p) => (
             <option key={p} value={p}>
               {platformName(p)}
             </option>
@@ -222,16 +222,16 @@ function SessionRow({ s, client, busy, act, notify }: { s: SessionDto; client: S
   const verify = () =>
     act(async () => {
       const r = await client.verifySession(s.id);
-      const text = t(`sessions.verify.${r.outcome}` as MessageKey, { site: platformName(s.provider) });
+      const text = t(`sessions.verify.${r.outcome}` as MessageKey, { site: platformName(s.site) });
       // A failed check names its §19 reason, so "network" and "the page couldn't be read" are told apart.
       notify(r.outcome === "failed" && r.code ? `${text} ${t("sessions.verify.reason", { reason: errorMessage(r.code) })}` : text, verifyTone(r.outcome));
     });
   const toggle = (op: SessionOperation, on: boolean) => act(() => client.setSessionConsent(s.id, on ? OPS.filter((o) => o === op || s.consent.includes(o)) : s.consent.filter((o) => o !== op)));
   return (
-    <li className="session job" data-testid="session" data-state={s.state} data-provider={s.provider} data-method={s.method}>
+    <li className="session job" data-testid="session" data-state={s.state} data-provider={s.site} data-method={s.method}>
       <div className="job-head">
         <strong>
-          {platformName(s.provider)} <span className="muted">· {methodText(s)}</span>
+          {platformName(s.site)} <span className="muted">· {methodText(s)}</span>
         </strong>
         <span className={`session-state session-state-${s.state}`} data-testid="session-state">
           {t(`sessions.state.${s.state}` as MessageKey)}
@@ -275,8 +275,8 @@ function SessionRow({ s, client, busy, act, notify }: { s: SessionDto; client: S
             {t("sessions.reconnect")}
           </button>
         )}
-        <button type="button" className="button" disabled={busy} onClick={() => void act(() => client.openSignIn(s.provider))} data-testid="session-sign-in">
-          {t("sessions.open_sign_in", { site: platformName(s.provider) })}
+        <button type="button" className="button" disabled={busy} onClick={() => void act(() => client.openSignIn(s.site))} data-testid="session-sign-in">
+          {t("sessions.open_sign_in", { site: platformName(s.site) })}
         </button>
         {!cleared && (
           <button type="button" className="button" disabled={busy} onClick={() => void act(() => client.clearSession(s.id))} data-testid="session-clear">
@@ -299,7 +299,7 @@ function SessionRow({ s, client, busy, act, notify }: { s: SessionDto; client: S
  */
 export function SessionsView({ client, notify }: { client: SessionClient; notify: Notify }) {
   const [overview, setOverview] = useState<SessionOverview | null>(null);
-  const [connecting, setConnecting] = useState<Platform | null>(null);
+  const [connecting, setConnecting] = useState<SessionSite | null>(null);
   const [busy, setBusy] = useState(false);
   const fail = (e: unknown) => notify(errorMessage(errorCode(e)), "error");
   const load = useCallback(() => client.listSessions().then(setOverview, fail), [client]);
@@ -320,7 +320,7 @@ export function SessionsView({ client, notify }: { client: SessionClient; notify
   };
 
   if (!overview) return null;
-  const without = overview.providers.filter((p) => !overview.sessions.some((s) => s.provider === p));
+  const without = overview.sites.filter((p) => !overview.sessions.some((s) => s.site === p));
   return (
     <div className="downloads sessions-view" data-testid="sessions">
       <p className="muted small">{t("sessions.help")}</p>

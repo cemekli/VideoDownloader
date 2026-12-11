@@ -303,6 +303,7 @@ Kaldığımız yer ve ilk adımlar: [HANDOFF.md](./HANDOFF.md).
 
 | Tarih | Değişiklik |
 |---|---|
+| 11 Ara 2026 | Sessions: VK Video (vkvideo.ru) ayrı satır (Cuma'nın isteği). VK platformunun ikinci sitesi: giriş vkvideo.ru'da açılır, oturum VK oturumu olarak saklanır (tüm VK çerez alanları) ve etiketinden ("VK Video · ...") ayırt edilir; migration yok. Not: yt-dlp VK isteğini hâlâ vk.com'a gönderir. |
 | 13 Kas 2026 | F6 bitti: F6.3 (Stanford 1:12:41, Medium, sorunsuz) ve F6.6 (bellek, Light/Balanced işlemci düşüşü) Cuma'nın Windows denemesinden geçti. |
 | 13 Kas 2026 | F6.7 ✅: Cuma TR ve EN videoyu dört modelle ölçtü; Türkçede küçük modeller Medium'dan çok ayrılıyor (Tiny %36, Small %12), İngilizcede yakın (%4–8); Medium belleği ~2,5 GB. Sonda düşen transkripsiyon düzeltildi (PR #57). |
 | 13 Kas 2026 | F6.7 (🟨): transkripsiyon kalite/hız raporu aracı `npm run asr:report` (`crates/vv-asr-quality`), ölçüm adımları `docs/asr-quality.md`. ADR-0034. |
