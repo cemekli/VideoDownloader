@@ -165,6 +165,12 @@ body.resizing { cursor: col-resize; user-select: none; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .inspector section h4 { margin: 0 0 var(--s2); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+/* Each details section is its own card, so Transcript, Text on screen,
+   Media and the rest do not run into each other. */
+.inspector-body section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s3); margin: 0 0 var(--s3); }
+.inspector-body section section { background: none; border: 0; padding: 0; }
+.inspector-body section > :last-child { margin-bottom: 0; }
+.inspector-body section .facts { margin-bottom: 0; }
 .prewrap { white-space: pre-wrap; margin: 0 0 var(--s4); }
 .url { font-family: ui-monospace, Consolas, monospace; font-size: .8rem; user-select: text; }
 
@@ -327,6 +333,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .downloads { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s3) 0 var(--s4); }
 .downloads > * { flex: none; }
 .downloads-heading { font-size: 1rem; margin: 0 0 var(--s2); }
+/* AI Processing: each part (This PC, Transcriptions, Models…) is a card. */
+.ai-processing { gap: var(--s4); }
+.ai-processing > section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s4); }
+.ai-processing > section > :last-child { margin-bottom: 0; }
+.ai-processing .model-row:last-child { border-bottom: 0; }
 .job-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .job { padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .job p { margin: var(--s1) 0; }
