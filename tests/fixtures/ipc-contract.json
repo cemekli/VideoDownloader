@@ -905,7 +905,8 @@
         "onboardingCompletedAt": null,
         "legalAckAt": null,
         "activeDownloadRootId": null,
-        "transcriptionCpu": "full"
+        "transcriptionCpu": "full",
+        "concurrentDownloads": 2
       }
     },
     "update_settings": {
@@ -924,7 +925,8 @@
         "onboardingCompletedAt": null,
         "legalAckAt": null,
         "activeDownloadRootId": null,
-        "transcriptionCpu": "full"
+        "transcriptionCpu": "full",
+        "concurrentDownloads": 2
       }
     },
     "acknowledge_legal": {
@@ -937,7 +939,8 @@
         "onboardingCompletedAt": null,
         "legalAckAt": 1794000390000,
         "activeDownloadRootId": null,
-        "transcriptionCpu": "full"
+        "transcriptionCpu": "full",
+        "concurrentDownloads": 2
       }
     },
     "finish_onboarding": {
@@ -950,7 +953,8 @@
         "onboardingCompletedAt": 1794000400000,
         "legalAckAt": 1794000390000,
         "activeDownloadRootId": null,
-        "transcriptionCpu": "full"
+        "transcriptionCpu": "full",
+        "concurrentDownloads": 2
       }
     },
     "get_storage_overview": {

@@ -1717,6 +1717,14 @@ fn model_commands_match_contract_and_need_consent() {
         json!({ "patch": { "transcriptionCpu": "light" } }),
     );
     assert_eq!(st["transcriptionCpu"], "light");
+    // Downloads at once: 2 by default, only 2/4/6/8 are taken.
+    assert_eq!(st["concurrentDownloads"], 2);
+    let st = ok(
+        &w,
+        "update_settings",
+        json!({ "patch": { "concurrentDownloads": 8 } }),
+    );
+    assert_eq!(st["concurrentDownloads"], 8);
     let a = ok(&w, "get_ai_processing", json!({}));
     assert_eq!(a["machine"]["cpuUse"], "light");
     assert!(a["machine"]["threads"].as_u64().unwrap() <= 2);

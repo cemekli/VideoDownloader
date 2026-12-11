@@ -451,12 +451,17 @@ export interface Settings {
   activeDownloadRootId: string | null;
   /** CPU limit for local transcription (F6.6). */
   transcriptionCpu: CpuUse;
+  /** Downloads that run at once (2, 4, 6 or 8); the rest wait in the queue. */
+  concurrentDownloads: ConcurrentDownloads;
 }
+
+export const CONCURRENT_DOWNLOADS = [2, 4, 6, 8] as const;
+export type ConcurrentDownloads = (typeof CONCURRENT_DOWNLOADS)[number];
 
 /** How much of the CPU a transcription may use: 2 threads, half the cores, or all but one (max 8). */
 export type CpuUse = "light" | "balanced" | "full";
 
-export type SettingsPatch = Partial<Pick<Settings, "offlineMode" | "theme" | "updateCheck" | "locale" | "transcriptionCpu">>;
+export type SettingsPatch = Partial<Pick<Settings, "offlineMode" | "theme" | "updateCheck" | "locale" | "transcriptionCpu" | "concurrentDownloads">>;
 
 export interface StorageOverview {
   /** Folder name only; paths stay in the backend. */

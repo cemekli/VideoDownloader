@@ -284,9 +284,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .player .warning { margin: 0 0 var(--s3); }
 
 /* Settings, import, restore (F2.5–F2.8) */
-.settings { display: flex; flex-direction: column; gap: var(--s4); }
-.settings section { padding-bottom: var(--s4); border-bottom: 1px solid var(--border); }
-.settings section:last-child { border-bottom: 0; padding-bottom: 0; }
+/* Each Settings section is a card, like Details and AI Processing; the
+   dialog is already --surface, so the cards take the darker --bg. */
+.settings { display: flex; flex-direction: column; gap: var(--s3); }
+.settings > section { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s4); }
+.settings > section > :last-child { margin-bottom: 0; }
+.settings .model-row:last-child { border-bottom: 0; }
 .settings h3, .modal h3 { margin: 0 0 var(--s2); font-size: .95rem; }
 .settings p { margin: 0 0 var(--s2); }
 .choice-group { border: 0; padding: 0; margin: 0 0 var(--s3); display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); }

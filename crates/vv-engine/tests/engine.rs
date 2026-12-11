@@ -927,3 +927,46 @@ fn f5_4_verify_session_with_a_cookie_file_leaves_no_copy() {
     assert_eq!(r.profile.session_state, ProfileState::SessionAvailable);
     assert!(copies(&lib).is_empty());
 }
+
+#[test]
+fn concurrent_downloads_setting_sets_how_many_downloads_start_together() {
+    let lib = library(Setup::fake());
+    let items: Vec<String> = (0..10)
+        .map(|n| lib.save(&format!("https://fake.test/video?n={n}")))
+        .collect();
+    for item in &items {
+        fetch_metadata(&lib, item);
+    }
+    let started = || -> usize {
+        lib.run();
+        lib.write(|c| {
+            c.query_row(
+                "SELECT count(*) FROM job WHERE type = 'download' AND attempts > 0",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap() as usize
+        })
+    };
+    let enqueue = |from: usize, to: usize| {
+        let now = lib.clock.now_ms();
+        for item in &items[from..to] {
+            lib.write(|c| download::enqueue(c, item, PresetId::Best, now).unwrap());
+        }
+    };
+    // Default: two at a time, the rest wait.
+    enqueue(0, 5);
+    assert_eq!(started(), 2);
+    lib.write(|c| {
+        vv_persistence::settings::update(
+            c,
+            &serde_json::from_value(serde_json::json!({ "concurrentDownloads": 4 })).unwrap(),
+            1,
+        )
+        .unwrap()
+    });
+    // The three left start; then of five more, four start.
+    assert_eq!(started(), 5);
+    enqueue(5, 10);
+    assert_eq!(started(), 9);
+}

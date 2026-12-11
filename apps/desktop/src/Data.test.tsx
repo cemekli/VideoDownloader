@@ -105,6 +105,21 @@ describe("Settings", () => {
     await waitFor(() => expect(screen.queryByTestId("offline-mode-banner")).toBeNull());
   });
 
+  it("sets how many downloads run at the same time (2, 4, 6 or 8)", async () => {
+    const user = userEvent.setup();
+    const client = createFixtureClient();
+    render(<App client={client} />);
+    await cards();
+    await user.keyboard("{Control>},{/Control}");
+    const settings = await screen.findByTestId("settings");
+    const select = within(settings).getByTestId("settings-concurrent") as HTMLSelectElement;
+    expect(select.value).toBe("2");
+    expect([...select.options].map((o) => o.value)).toEqual(["2", "4", "6", "8"]);
+    await user.selectOptions(select, "6");
+    await waitFor(async () => expect((await client.getSettings()).concurrentDownloads).toBe(6));
+    expect(select.value).toBe("6");
+  });
+
   it("backs up on request and lists the backup", async () => {
     const user = userEvent.setup();
     render(<App client={createFixtureClient()} />);
