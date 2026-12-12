@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { errorCode } from "../ipc/errors";
 import type { DownloadClient, JobDto, Platform, SessionClient } from "../ipc/types";
 import { ConnectSessionDialog } from "./Sessions";
-import { formatBytes } from "../format";
+import { formatBytes, formatEta } from "../format";
 import { errorMessage } from "../labels";
 import { formatDateTime, t, tn, type MessageKey } from "../i18n";
 import { ConfirmDialog } from "./Dialogs";
@@ -32,13 +32,19 @@ export function ProgressBar({ job }: { job: JobDto }) {
   const done = units ? job.unitsDone : job.bytesDone;
   const known = total !== null && total > 0 && done !== null;
   const pct = known ? Math.min(100, Math.round((done! / total!) * 100)) : null;
-  const text = units
+  const amount = units
     ? t(indexing ? "search_index.units" : reading ? "screen_text.units" : "downloads.move.units", { done: done ?? 0, total: total ?? 0 })
     : estimated && known
       ? t("downloads.progress_about", { done: formatBytes(done), total: formatBytes(total) })
       : known
         ? t("downloads.progress", { done: formatBytes(done), total: formatBytes(total) })
         : t("downloads.progress_unknown", { done: formatBytes(done ?? 0) });
+  // A percentage only from an exact total: an estimate stays "about" (AC-09).
+  const percent = known && !estimated ? `${pct}%` : null;
+  const speed = !units && job.speedBps !== null && job.speedBps > 0 ? t("downloads.speed", { speed: formatBytes(job.speedBps) }) : null;
+  const eta = !units ? formatEta(job.etaSeconds) : null;
+  const left = eta ? t("downloads.eta", { time: eta }) : null;
+  const text = [percent, amount, speed, left].filter(Boolean).join(" · ");
   return (
     <div className="job-progress">
       <div
@@ -54,10 +60,30 @@ export function ProgressBar({ job }: { job: JobDto }) {
       >
         <span style={known ? { width: `${pct}%` } : undefined} />
       </div>
-      <span className="muted small">{text}</span>
+      <span className="muted small" data-testid="job-progress-text">
+        {text}
+      </span>
     </div>
   );
 }
+
+/** What the tool or the file system said, behind "Details", so a failure can be understood. */
+export function ErrorDetails({ job }: { job: JobDto }) {
+  if (!job.errorMessage && !job.errorCode) return null;
+  return (
+    <details className="job-details small" data-testid="job-error-details">
+      <summary>{t("downloads.details")}</summary>
+      {job.errorMessage && (
+        <pre className="job-details-message" data-testid="job-error-message">
+          {job.errorMessage}
+        </pre>
+      )}
+      {job.errorCode && <p className="muted">{t("downloads.details_code", { code: job.errorCode })}</p>}
+    </details>
+  );
+}
+
+const SHOWS_ERROR = new Set(["failed", "retry_wait", "blocked"]);
 
 function JobRow({ job, busy, onAction }: { job: JobDto; busy: boolean; onAction: (a: "retry" | "cancel" | "remove" | "connect", j: JobDto) => void }) {
   const title = job.kind === "storage_move" ? t("downloads.move") : (job.itemTitle ?? t("downloads.kind.download"));
@@ -84,6 +110,7 @@ function JobRow({ job, busy, onAction }: { job: JobDto; busy: boolean; onAction:
           {blockedText(job)}
         </p>
       )}
+      {SHOWS_ERROR.has(job.status) && <ErrorDetails job={job} />}
       {job.status === "retry_wait" && job.nextRetryAt && <p className="muted small">{t("downloads.retry_at", { time: formatDateTime(job.nextRetryAt) })}</p>}
       {job.partialBytes > 0 && job.status !== "running" && job.status !== "succeeded" && (
         <p className="muted small" data-testid="job-partial">
@@ -148,6 +175,7 @@ export function ItemDownload({ job, onOpen }: { job: JobDto; onOpen: () => void 
       {job.status === "blocked" && (
         <p className="small">{blockedText(job)}</p>
       )}
+      {SHOWS_ERROR.has(job.status) && <ErrorDetails job={job} />}
       <button type="button" className="button button-quiet" onClick={onOpen} data-testid="inspector-open-downloads">
         {t("queue.open")}
       </button>

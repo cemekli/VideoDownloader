@@ -124,6 +124,17 @@ impl Tracker {
                             .map(|b| b as i64),
                         units_done: d.units_done.map(|u| u as i64),
                         units_total: d.units_total.map(|u| u as i64),
+                        // Only while bytes still flow: a finished part has
+                        // no speed or time left.
+                        speed_bps: (d.status != DownloadStatus::Finished)
+                            .then_some(d.speed_bytes_per_second)
+                            .flatten()
+                            .filter(|s| s.is_finite() && *s >= 0.0)
+                            .map(|s| s.round() as i64),
+                        eta_seconds: (d.status != DownloadStatus::Finished)
+                            .then_some(d.eta_seconds)
+                            .flatten()
+                            .map(|e| e.min(i64::MAX as u64) as i64),
                     },
                     force,
                 )
@@ -226,7 +237,10 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
     {
         Ok(r) => r,
         Err(code) => {
-            w.end_error(code, None);
+            // Which folder, so "can't be found" names the drive to connect
+            // or unlock (e.g. a BitLocker drive that is still locked).
+            let detail = cx.store.read(|c| media_root_detail(c, &cx.dirs));
+            w.end_error(code, detail.as_deref());
             return;
         }
     };
@@ -346,8 +360,8 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
     {
         return; // Lost the lease: the new holder decides.
     }
-    if let Err(code) = place(&file, &target, asset.content_hash.as_deref()) {
-        w.end_error(code, None);
+    if let Err((code, detail)) = place_detailed(&file, &target, asset.content_hash.as_deref()) {
+        w.end_error(code, Some(&vv_ytdlp::redact::redact(&detail)));
         return;
     }
     if publish(&w, &asset, &attempt) {
@@ -410,18 +424,42 @@ fn verify(
     Ok(a)
 }
 
+/// The media folder new downloads go to, for an error message.
+fn media_root_detail(c: &Connection, dirs: &crate::context::Dirs) -> Option<String> {
+    let s = vv_persistence::settings::get(c).ok()?;
+    let path = match s.active_download_root_id {
+        Some(id) => repo::get_storage_root(c, &id).ok().flatten()?.path,
+        None => dirs.default_media.to_string_lossy().into_owned(),
+    };
+    Some(vv_ytdlp::redact::redact(&format!(
+        "Media folder not reachable: {path}"
+    )))
+}
+
 /// Moves the verified file into place: rename on the same volume, else copy,
 /// check size and hash, then remove the staged copy.
 pub fn place(from: &Path, to: &Path, hash: Option<&str>) -> Result<(), ErrorCode> {
+    place_detailed(from, to, hash).map_err(|(code, _)| code)
+}
+
+/// [`place`] with what went wrong, in words, for the job's error detail.
+pub fn place_detailed(
+    from: &Path,
+    to: &Path,
+    hash: Option<&str>,
+) -> Result<(), (ErrorCode, String)> {
+    let io = |what: &str, p: &Path, e: &std::io::Error| {
+        (storage::io_code(e), format!("{what} {}: {e}", p.display()))
+    };
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| storage::io_code(&e))?;
+        std::fs::create_dir_all(dir).map_err(|e| io("Can't create folder", dir, &e))?;
     }
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
     std::fs::copy(from, to).map_err(|e| {
         let _ = std::fs::remove_file(to);
-        storage::io_code(&e)
+        io("Can't copy the file to", to, &e)
     })?;
     let ok_size = std::fs::metadata(from).map(|m| m.len()).ok()
         == std::fs::metadata(to).map(|m| m.len()).ok();
@@ -437,7 +475,10 @@ pub fn place(from: &Path, to: &Path, hash: Option<&str>) -> Result<(), ErrorCode
     };
     if !(ok_size && ok_hash) {
         let _ = std::fs::remove_file(to);
-        return Err(ErrorCode::MediaCorrupt);
+        return Err((
+            ErrorCode::MediaCorrupt,
+            "The copy in the media folder didn't match the downloaded file".to_owned(),
+        ));
     }
     let _ = std::fs::remove_file(from);
     Ok(())
@@ -585,5 +626,33 @@ mod tests {
         });
         assert_eq!(p.phase.as_deref(), Some("merge"));
         assert_eq!(p.bytes_done, None);
+    }
+
+    #[test]
+    fn speed_and_time_left_only_while_bytes_flow() {
+        let mut t = Tracker {
+            merge: false,
+            part: 0,
+            finished_parts: 0,
+        };
+        let mut e = dl(DownloadStatus::Downloading, 10, Some(100));
+        if let ProgressEvent::Download(d) = &mut e {
+            d.speed_bytes_per_second = Some(1_500_000.4);
+            d.eta_seconds = Some(42);
+        }
+        let (p, _) = t.map(&e);
+        assert_eq!((p.speed_bps, p.eta_seconds), (Some(1_500_000), Some(42)));
+        let mut e = dl(DownloadStatus::Finished, 100, Some(100));
+        if let ProgressEvent::Download(d) = &mut e {
+            d.speed_bytes_per_second = Some(9.0);
+            d.eta_seconds = Some(0);
+        }
+        let (p, _) = t.map(&e);
+        assert_eq!((p.speed_bps, p.eta_seconds), (None, None));
+        let mut e = dl(DownloadStatus::Downloading, 10, Some(100));
+        if let ProgressEvent::Download(d) = &mut e {
+            d.speed_bytes_per_second = Some(f64::NAN);
+        }
+        assert_eq!(t.map(&e).0.speed_bps, None);
     }
 }

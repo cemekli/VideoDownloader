@@ -260,6 +260,7 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
                 bytes_estimate: None,
                 units_done: Some(done),
                 units_total: Some(total),
+                ..Default::default()
             },
             force,
         );

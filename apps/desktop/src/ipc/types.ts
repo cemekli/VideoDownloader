@@ -668,6 +668,12 @@ export interface JobDto {
   attempts: number;
   maxAttempts: number;
   errorCode: string | null;
+  /** What the tool or file system said (redacted); shown under "Details". */
+  errorMessage: string | null;
+  /** Bytes per second while downloading, when yt-dlp reports it. */
+  speedBps: number | null;
+  /** Seconds left while downloading, when yt-dlp estimates it. */
+  etaSeconds: number | null;
   blockedReason: string | null;
   nextRetryAt: number | null;
   partialBytes: number;

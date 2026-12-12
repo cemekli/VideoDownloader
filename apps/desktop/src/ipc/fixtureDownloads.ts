@@ -99,12 +99,12 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
       return;
     }
     step(1, () => set(j, { status: "running", attempts: j.attempts + 1, phase: j.kind === "download" ? "download_video" : "copy", bytesDone: 0, bytesTotal: total, bytesEstimate: estimate }));
-    step(2, () => set(j, { bytesDone: 50 * MB, partialBytes: j.kind === "download" ? Math.max(j.partialBytes, 50 * MB) : 0, unitsDone: j.kind === "storage_move" ? 1 : null }));
+    step(2, () => set(j, { bytesDone: 50 * MB, speedBps: j.kind === "download" ? 2 * MB : null, etaSeconds: j.kind === "download" && total ? 25 : null, partialBytes: j.kind === "download" ? Math.max(j.partialBytes, 50 * MB) : 0, unitsDone: j.kind === "storage_move" ? 1 : null }));
     if (scenario === "download-error" && j.kind === "download" && attempt === 1) {
-      step(3, () => set(j, { status: "failed", phase: null, errorCode: "NETWORK_UNAVAILABLE", finishedAt: clock }));
+      step(3, () => set(j, { status: "failed", phase: null, errorCode: "NETWORK_UNAVAILABLE", errorMessage: "Unable to download webpage: [Errno 11001] getaddrinfo failed", speedBps: null, etaSeconds: null, finishedAt: clock }));
       return;
     }
-    step(3, () => set(j, { phase: j.kind === "download" ? (j.preset === "audio" ? "postprocess" : "merge") : "verify", bytesDone: total }));
+    step(3, () => set(j, { phase: j.kind === "download" ? (j.preset === "audio" ? "postprocess" : "merge") : "verify", bytesDone: total, speedBps: null, etaSeconds: null }));
     step(4, () => {
       set(j, { status: "succeeded", phase: null, partialBytes: 0, errorCode: null, finishedAt: clock, unitsDone: j.unitsTotal });
       if (session) Object.assign(session, { state: "session_available", lastVerifiedAt: clock });
@@ -128,6 +128,9 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
       updatedAt: t,
       attempts: 0,
       errorCode: null,
+      errorMessage: null,
+      speedBps: null,
+      etaSeconds: null,
       finishedAt: null,
       partialBytes: 0,
       ...patch,
@@ -172,7 +175,7 @@ export function createFixtureDownloads(records: FixtureRecord[], scenario: Fixtu
     async retryJob(jobId) {
       const j = find(jobId, "retry_job");
       if (!j.canRetry) throw err("INPUT_REJECTED", "retry_job");
-      set(j, { status: "queued", attempts: 0, errorCode: null, finishedAt: null });
+      set(j, { status: "queued", attempts: 0, errorCode: null, errorMessage: null, finishedAt: null });
       run(j);
       return { ...j };
     },

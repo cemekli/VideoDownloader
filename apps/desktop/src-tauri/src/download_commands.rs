@@ -126,6 +126,13 @@ pub struct JobDto {
     pub max_attempts: i64,
     /// §19 code of the last failure.
     pub error_code: Option<String>,
+    /// What the tool or the file system said, redacted (no secrets, no
+    /// home folder); shown under "Details".
+    pub error_message: Option<String>,
+    /// Bytes per second and seconds left while downloading, when the tool
+    /// reports them.
+    pub speed_bps: Option<i64>,
+    pub eta_seconds: Option<i64>,
     /// `offline`, `disk`, `auth`, `tool`, `path`, ... while blocked.
     pub blocked_reason: Option<String>,
     pub next_retry_at: Option<i64>,
@@ -175,6 +182,9 @@ pub(crate) fn job_dto(c: &Connection, staging: &Path, j: &Job) -> JobDto {
         attempts: j.attempts,
         max_attempts: j.max_attempts,
         error_code: j.error_code.clone(),
+        error_message: j.redacted_error_message.clone(),
+        speed_bps: j.progress.speed_bps,
+        eta_seconds: j.progress.eta_seconds,
         blocked_reason: j.blocked_reason.clone(),
         next_retry_at: j.next_retry_at,
         partial_bytes: partial,

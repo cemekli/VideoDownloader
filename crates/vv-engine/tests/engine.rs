@@ -970,3 +970,38 @@ fn concurrent_downloads_setting_sets_how_many_downloads_start_together() {
     enqueue(5, 10);
     assert_eq!(started(), 9);
 }
+
+#[test]
+fn a_media_folder_on_a_locked_or_unplugged_drive_blocks_and_names_the_folder() {
+    let lib = library(Setup::fake());
+    let item = lib.save("https://fake.test/video");
+    fetch_metadata(&lib, &item);
+    // A folder that was there when chosen, then went away (a BitLocker
+    // drive that is locked again, or a USB drive that was unplugged).
+    let gone = lib.dir.path().join("usb-media");
+    std::fs::create_dir_all(&gone).unwrap();
+    let now = lib.clock.now_ms();
+    let root = lib.write(|c| {
+        let r = vv_engine::storage::ensure_root(
+            c,
+            lib.clock.as_ref(),
+            &gone,
+            StorageRootKind::ManagedMedia,
+            "usb",
+        )
+        .unwrap();
+        vv_persistence::settings::set_download_root(c, &r.id, now).unwrap();
+        r
+    });
+    std::fs::remove_dir_all(&gone).unwrap();
+    let j = lib.job(&download(&lib, &item, PresetId::Upto1080));
+    assert_eq!(j.status, JobStatus::Blocked);
+    assert_eq!(j.blocked_reason.as_deref(), Some("storage_root"));
+    assert_eq!(j.error_code.as_deref(), Some("STORAGE_ROOT_UNAVAILABLE"));
+    let detail = j.redacted_error_message.expect("detail says which folder");
+    assert!(detail.contains("usb-media"), "{detail}");
+    assert!(
+        detail.contains(&root.path) || detail.contains("<"),
+        "{detail}"
+    );
+}

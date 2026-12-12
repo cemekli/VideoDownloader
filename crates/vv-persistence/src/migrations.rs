@@ -126,6 +126,12 @@ pub const MIGRATIONS: &[Migration] = &[
         up: include_str!("../migrations/0017_screen_text.up.sql"),
         down: Some(include_str!("../migrations/0017_screen_text.down.sql")),
     },
+    Migration {
+        version: 18,
+        name: "job_rate",
+        up: include_str!("../migrations/0018_job_rate.up.sql"),
+        down: Some(include_str!("../migrations/0018_job_rate.down.sql")),
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
