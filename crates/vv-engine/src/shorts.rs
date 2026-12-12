@@ -26,11 +26,13 @@ use crate::transcribe::asset_path;
 use crate::worker::{Stop, Work};
 use std::path::{Path, PathBuf};
 use vv_domain::error::ErrorCode;
+use vv_ffmpeg::ass;
 use vv_ffmpeg::short::{self as ff, Encoder, ShortRender};
 use vv_persistence::jobs::{self, JobKind, JobStatus, Lease, NewJob, Progress};
 use vv_persistence::library::repo;
 use vv_persistence::rusqlite::{Connection, OptionalExtension};
-use vv_persistence::shorts::{self, Framing, ShortClip, ShortStatus};
+use vv_persistence::shorts::{self, CaptionStyle, Framing, ShortClip, ShortStatus};
+use vv_persistence::transcripts;
 use vv_process::ManagedCommand;
 use vv_ytdlp::outcome::{Exit, Stream};
 
@@ -134,7 +136,72 @@ pub fn render_of(s: &ShortClip, width: u32, height: u32, encoder: Encoder) -> Sh
             },
         },
         encoder,
+        captions: false,
     }
+}
+
+/// Why a clip's captions can't be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptionError {
+    /// The transcript was deleted or belongs to another item.
+    TranscriptMissing,
+    Db,
+}
+
+/// The caption lines of a clip with captions on, in clip time, with the
+/// user's corrections (SHO-08; "" hides a line). `None` when captions are
+/// off. `w`×`h` is the output size.
+pub fn clip_captions(
+    c: &Connection,
+    s: &ShortClip,
+    w: u32,
+    h: u32,
+) -> Result<Option<(ass::CaptionStyle, Vec<ass::CaptionLine>)>, CaptionError> {
+    let Some(cfg) = &s.config.captions else {
+        return Ok(None);
+    };
+    let t = transcripts::get(c, &cfg.transcript_id)
+        .map_err(|_| CaptionError::Db)?
+        .ok_or(CaptionError::TranscriptMissing)?;
+    if s.source_item_id.as_deref() != Some(t.origin.item_id.as_str()) {
+        return Err(CaptionError::TranscriptMissing);
+    }
+    let segs: Vec<ass::Segment> = transcripts::segments(c, &t.id)
+        .map_err(|_| CaptionError::Db)?
+        .into_iter()
+        .filter(|g| g.end_ms > s.start_ms && g.start_ms < s.end_ms)
+        .filter_map(|g| {
+            let text = s.caption_overrides.get(&g.id).cloned().unwrap_or(g.text);
+            (!text.trim().is_empty()).then_some(ass::Segment {
+                start_ms: g.start_ms,
+                end_ms: g.end_ms,
+                text,
+            })
+        })
+        .collect();
+    let style = match cfg.style {
+        CaptionStyle::Bold => ass::CaptionStyle::Bold,
+        CaptionStyle::Box => ass::CaptionStyle::Box,
+        CaptionStyle::Yellow => ass::CaptionStyle::Yellow,
+    };
+    Ok(Some((
+        style,
+        ass::caption_lines(&segs, s.start_ms, s.end_ms, w, h),
+    )))
+}
+
+/// Writes the ASS file and the bundled font where ffmpeg runs.
+fn write_captions(
+    dir: &Path,
+    style: ass::CaptionStyle,
+    lines: &[ass::CaptionLine],
+    w: u32,
+    h: u32,
+) -> std::io::Result<()> {
+    std::fs::write(dir.join(ass::CAPTIONS_FILE), ass::ass(lines, style, w, h))?;
+    let fonts = dir.join(ass::FONTS_DIR);
+    std::fs::create_dir_all(&fonts)?;
+    std::fs::write(fonts.join(ass::FONT_FILE), ass::FONT)
 }
 
 pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
@@ -242,12 +309,39 @@ fn render<S: Store>(w: &Work<'_, S>, short_id: &str, dir: &Path) {
         return;
     }
     let out = dir.join("short.mp4");
-    let spec = render_of(
+    let mut spec = render_of(
         &clip,
         width.clamp(0, i64::from(u32::MAX)) as u32,
         height.clamp(0, i64::from(u32::MAX)) as u32,
         Encoder::platform(),
     );
+    // Captions (F9.3): an ASS file and the font beside the output; the
+    // graph names them by fixed relative names (ffmpeg runs in `dir`).
+    let (ow, oh) = ff::output_size(&spec);
+    match cx.store.read(|c| clip_captions(c, &clip, ow, oh)) {
+        Ok(None) => {}
+        Ok(Some((style, lines))) => {
+            if write_captions(dir, style, &lines, ow, oh).is_err() {
+                w.end_error(ErrorCode::PathNotWritable, None);
+                return;
+            }
+            spec.captions = true;
+        }
+        Err(CaptionError::TranscriptMissing) => {
+            w.end_error(
+                ErrorCode::FileMissing,
+                Some("the transcript for the captions was deleted"),
+            );
+            return;
+        }
+        Err(CaptionError::Db) => {
+            w.end_error(
+                ErrorCode::InternalError,
+                Some("the captions could not be read"),
+            );
+            return;
+        }
+    }
     let Ok(args) = ff::short_args(&path, &out, &spec) else {
         w.end_error(
             ErrorCode::InternalError,

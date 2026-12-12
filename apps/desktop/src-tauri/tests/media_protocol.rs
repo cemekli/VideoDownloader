@@ -394,6 +394,7 @@ fn short_clips_are_served_by_clip_id_and_nothing_else() {
                             version: 1,
                             framing: Framing::Blur,
                             position: None,
+                            captions: None,
                         },
                     },
                     1,

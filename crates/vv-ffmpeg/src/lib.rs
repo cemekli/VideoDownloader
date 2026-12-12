@@ -6,6 +6,7 @@
 //! this crate never starts a process; F0.10 does.
 
 pub mod args;
+pub mod ass;
 pub mod probe;
 pub mod short;
 

@@ -3208,6 +3208,13 @@
             "endMs": 121500,
             "framing": "blur",
             "position": null,
+            "captions": {
+              "transcriptId": "00000000-0000-4000-8000-00000000d101",
+              "style": "bold"
+            },
+            "captionOverrides": {
+              "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+            },
             "origin": "manual",
             "status": "ready",
             "errorCode": null,
@@ -3259,7 +3266,11 @@
           "endMs": 121500,
           "title": "Sahilde yürüyüş",
           "framing": "manual",
-          "position": 1000
+          "position": 1000,
+          "captions": {
+            "transcriptId": "00000000-0000-4000-8000-00000000d101",
+            "style": "bold"
+          }
         }
       },
       "response": {
@@ -3272,6 +3283,13 @@
         "endMs": 121500,
         "framing": "manual",
         "position": 1000,
+        "captions": {
+          "transcriptId": "00000000-0000-4000-8000-00000000d101",
+          "style": "bold"
+        },
+        "captionOverrides": {
+          "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+        },
         "origin": "manual",
         "status": "draft",
         "errorCode": null,
@@ -3292,7 +3310,14 @@
           "title": "Sahilde yürüyüş",
           "description": null,
           "framing": "manual",
-          "position": 1000
+          "position": 1000,
+          "captions": {
+            "transcriptId": "00000000-0000-4000-8000-00000000d101",
+            "style": "box"
+          },
+          "captionOverrides": {
+            "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+          }
         }
       },
       "response": {
@@ -3305,6 +3330,13 @@
         "endMs": 121500,
         "framing": "manual",
         "position": 1000,
+        "captions": {
+          "transcriptId": "00000000-0000-4000-8000-00000000d101",
+          "style": "bold"
+        },
+        "captionOverrides": {
+          "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+        },
         "origin": "manual",
         "status": "draft",
         "errorCode": null,
@@ -3330,6 +3362,13 @@
         "endMs": 121500,
         "framing": "manual",
         "position": 1000,
+        "captions": {
+          "transcriptId": "00000000-0000-4000-8000-00000000d101",
+          "style": "bold"
+        },
+        "captionOverrides": {
+          "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+        },
         "origin": "manual",
         "status": "queued",
         "errorCode": null,
@@ -3384,6 +3423,13 @@
         "endMs": 121500,
         "framing": "manual",
         "position": 1000,
+        "captions": {
+          "transcriptId": "00000000-0000-4000-8000-00000000d101",
+          "style": "bold"
+        },
+        "captionOverrides": {
+          "00000000-0000-4000-8000-00000000e101": "Sahilde yürüyoruz"
+        },
         "origin": "manual",
         "status": "draft",
         "errorCode": null,

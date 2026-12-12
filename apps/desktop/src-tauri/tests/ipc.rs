@@ -2383,8 +2383,35 @@ fn shorts_commands_match_contract() {
         a.duration_ms = Some(372_000);
         a.size_bytes = Some(1_000);
         repo::insert_media_asset(c, &a).unwrap();
-        a.id
+        // A Turkish transcript for captions (F9.3).
+        use vv_persistence::transcripts::{self as tr, NewSegment, Provenance, Status};
+        let origin = tr::Origin {
+            item_id: id.clone(),
+            asset_id: Some(a.id.clone()),
+            language: "tr".into(),
+            provenance: Provenance::Imported,
+            provider: "import".into(),
+            model_id: None,
+            model_version: None,
+            source_fingerprint: "test".into(),
+            caption_kind: None,
+        };
+        let tx = c.transaction().unwrap();
+        let t = tr::save(
+            &tx,
+            &origin,
+            Status::Ready,
+            None,
+            &[NewSegment::new(62_000, 64_000, "Sahilde yürüyoruz")],
+            Some(372_000),
+            1,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let seg = tr::segments(c, &t.id).unwrap()[0].id.clone();
+        (a.id, t.id, seg)
     };
+    let (asset, transcript, segment) = asset;
     for (a, b) in [(0, 4_000), (0, 200_000), (370_000, 380_000)] {
         let e = invoke(&w, "create_short", args(&asset, a, b), app_origin()).unwrap_err();
         assert_eq!(e["code"], "INPUT_REJECTED", "{a}–{b}");
@@ -2425,6 +2452,26 @@ fn shorts_commands_match_contract() {
         (Some("Sahilde yürüyüş"), Some(61_500), Some(1000))
     );
     assert!(u["description"].is_null());
+
+    // Captions from the item's transcript, with one corrected line (SHO-08).
+    let u = ok(
+        &w,
+        "update_short",
+        json!({ "short": { "id": sid, "startMs": 61_500, "endMs": 121_500, "title": "Sahilde yürüyüş", "description": null, "framing": "manual", "position": 1000, "captions": { "transcriptId": transcript, "style": "box" }, "captionOverrides": { segment.clone(): "  Sahilde   yürüyoruz! " } } }),
+    );
+    assert_eq!(
+        u["captions"],
+        json!({ "transcriptId": transcript, "style": "box" })
+    );
+    assert_eq!(u["captionOverrides"][&segment], "Sahilde yürüyoruz!");
+    let e = invoke(
+        &w,
+        "update_short",
+        json!({ "short": { "id": sid, "startMs": 61_500, "endMs": 121_500, "title": "Sahilde yürüyüş", "description": null, "framing": "manual", "position": 1000, "captions": { "transcriptId": "00000000-0000-4000-8000-00000000dead", "style": "box" } } }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "FILE_MISSING");
 
     let r = ok(&w, "render_short", json!({ "id": sid }));
     assert_same_shape(

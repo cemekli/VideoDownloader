@@ -20,8 +20,10 @@ use vv_persistence::jobs::{self, CancelReason, JobKind};
 use vv_persistence::library::{repo, Clock, SystemClock};
 use vv_persistence::rusqlite::Connection;
 use vv_persistence::shorts::{
-    self as rows, Edit, Framing, NewShort, Origin, RenderConfig, ShortClip, ShortError,
+    self as rows, CaptionConfig, CaptionOverrides, CaptionStyle, Edit, Framing, NewShort, Origin,
+    RenderConfig, ShortClip, ShortError,
 };
+use vv_persistence::transcripts;
 
 fn now() -> i64 {
     SystemClock.now_ms()
@@ -61,6 +63,10 @@ pub struct ShortDto {
     pub end_ms: i64,
     pub framing: Framing,
     pub position: Option<u16>,
+    /// Burned-in captions, when on (F9.3, SHO-08).
+    pub captions: Option<CaptionConfig>,
+    /// Corrected caption text by transcript segment id.
+    pub caption_overrides: CaptionOverrides,
     pub origin: Origin,
     /// draft, queued, rendering, ready, failed, stale.
     pub status: &'static str,
@@ -120,6 +126,8 @@ pub fn short_dto(c: &Connection, dirs: &Dirs, s: &ShortClip) -> ShortDto {
         end_ms: s.end_ms,
         framing: s.config.framing,
         position: s.config.position,
+        captions: s.config.captions.clone(),
+        caption_overrides: s.caption_overrides.clone(),
         origin: s.origin,
         status: s.status.as_str(),
         error_code: s.error_code.clone(),
@@ -146,13 +154,45 @@ fn one(c: &Connection, dirs: &Dirs, id: &str) -> Result<ShortDto, DomainError> {
     Ok(short_dto(c, dirs, &s))
 }
 
-fn config(framing: Framing, position: Option<u16>) -> RenderConfig {
+fn config(
+    framing: Framing,
+    position: Option<u16>,
+    captions: Option<CaptionConfig>,
+) -> RenderConfig {
     RenderConfig {
         version: 1,
         framing,
         position,
+        captions,
     }
     .normalized()
+}
+
+/// Captions must come from a transcript of the clip's own source.
+fn check_captions(
+    c: &Connection,
+    item_id: Option<&str>,
+    captions: &Option<CaptionArgs>,
+) -> Result<Option<CaptionConfig>, DomainError> {
+    let Some(a) = captions else {
+        return Ok(None);
+    };
+    let t = transcripts::get(c, &a.transcript_id)
+        .map_err(|_| internal("short-transcript"))?
+        .filter(|t| Some(t.origin.item_id.as_str()) == item_id)
+        .ok_or_else(|| DomainError::new(ErrorCode::FileMissing, "short-no-transcript"))?;
+    Ok(Some(CaptionConfig {
+        transcript_id: t.id,
+        style: a.style,
+    }))
+}
+
+/// Captions as the UI sends them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionArgs {
+    pub transcript_id: String,
+    pub style: CaptionStyle,
 }
 
 /// The source's length, for range checks.
@@ -182,6 +222,8 @@ pub struct NewShortArgs {
     pub title: String,
     pub framing: Framing,
     pub position: Option<u16>,
+    #[serde(default)]
+    pub captions: Option<CaptionArgs>,
 }
 
 /// A new draft clip of a range of the item's video file (SHO-02, SHO-03).
@@ -198,6 +240,7 @@ pub async fn create_short<R: Runtime>(
                 .ok_or_else(|| DomainError::new(ErrorCode::FileMissing, "short-no-video"))?;
             let duration = asset.duration_ms;
             let fp = vv_engine::screen_text::fingerprint(&asset);
+            let captions = check_captions(c, Some(&short.item_id), &short.captions)?;
             let s = rows::create(
                 c,
                 &NewShort {
@@ -211,7 +254,7 @@ pub async fn create_short<R: Runtime>(
                     description: None,
                     origin: Origin::Manual,
                     proposal_id: None,
-                    config: config(short.framing, short.position),
+                    config: config(short.framing, short.position, captions),
                 },
                 now(),
             )
@@ -229,10 +272,15 @@ pub struct ShortEditArgs {
     pub start_ms: i64,
     pub end_ms: i64,
     pub title: String,
-    /// Empty clears it.
+    /// Empty clears it; null keeps it.
     pub description: Option<String>,
     pub framing: Framing,
     pub position: Option<u16>,
+    #[serde(default)]
+    pub captions: Option<CaptionArgs>,
+    /// Replaces all corrections; null keeps them.
+    #[serde(default)]
+    pub caption_overrides: Option<CaptionOverrides>,
 }
 
 /// Changes a clip (SHO-09, SHO-10). Refused while it is being made.
@@ -251,16 +299,17 @@ pub async fn update_short<R: Runtime>(
             let description = short
                 .description
                 .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+                .map(|d| Some(d.trim()).filter(|s| !s.is_empty()));
+            let captions = check_captions(c, cur.source_item_id.as_deref(), &short.captions)?;
             let s = rows::edit(
                 c,
                 &short.id,
                 &Edit {
                     range: Some((short.start_ms, short.end_ms)),
                     title: Some(&short.title),
-                    description: Some(description),
-                    config: Some(config(short.framing, short.position)),
+                    description,
+                    config: Some(config(short.framing, short.position, captions)),
+                    overrides: short.caption_overrides.clone(),
                 },
                 duration,
                 now(),

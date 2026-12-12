@@ -100,3 +100,33 @@ test("a video shorter than a short can't be cut (SHO-02)", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
 });
+
+test("cuts a short on transcript lines with corrected captions (SHO-04, SHO-08)", async ({ page }, info) => {
+  await longSource(page);
+  await page.goto("/");
+  await page.locator('[data-testid="library-card"][data-id$="0005"]').dblclick();
+  const inspector = page.getByTestId("inspector");
+  // A local transcript first (fixture: three Turkish lines in 9.5 s).
+  await inspector.getByTestId("transcribe-start").click();
+  await expect(inspector.getByTestId("transcript-row").first()).toBeVisible({ timeout: 10_000 });
+  await inspector.getByTestId("inspector-make-short").click();
+  const editor = page.getByTestId("short-editor");
+  const lines = editor.getByTestId("short-line");
+  await expect(lines).toHaveCount(3);
+  await lines.nth(0).getByTestId("short-line-start").click();
+  await lines.nth(1).getByTestId("short-line-end").click();
+  await expect(editor.getByTestId("short-length")).toHaveText("Length: 0:06.1");
+  await editor.getByTestId("short-captions-on").check();
+  await editor.getByTestId("short-captions-style").selectOption("box");
+  const text = editor.getByTestId("short-caption-text");
+  await expect(text).toHaveCount(2);
+  await text.first().fill("Günaydın İzmir!");
+  await lines.nth(0).getByTestId("short-line-seek").click();
+  await expect(editor.getByTestId("short-caption-preview")).toHaveText("Günaydın İzmir!");
+  expect(await serious(page, '[data-testid="short-editor"]')).toEqual([]);
+  await shot(page, "captions", info);
+  await editor.getByTestId("short-save-make").click();
+  const row = page.getByTestId("short-row");
+  await expect(row.getByTestId("short-has-captions")).toBeVisible();
+  await expect(row).toHaveAttribute("data-status", "ready", { timeout: 10_000 });
+});

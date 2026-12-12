@@ -127,6 +127,7 @@ fn create(f: &Fixture, start: i64, end: i64, framing: Framing) -> String {
                     version: 1,
                     framing,
                     position: None,
+                    captions: None,
                 },
             },
             now,
@@ -221,6 +222,7 @@ fn center_manual_and_original_framing() {
                     version: 1,
                     framing: Framing::Manual,
                     position: Some(0),
+                    captions: None,
                 }),
                 ..Edit::default()
             },
@@ -436,4 +438,174 @@ fn ffmpeg_failures_are_classified() {
         shorts::classify_failure("Invalid data found when processing input").0,
         vv_domain::error::ErrorCode::MediaCorrupt
     );
+}
+
+/// A Turkish transcript of the fixture video; returns (transcript id, segment ids).
+fn transcript(f: &Fixture, segs: &[(i64, i64, &str)]) -> (String, Vec<String>) {
+    use vv_persistence::transcripts::{self as tr, NewSegment, Provenance, Status};
+    let now = f.lib.clock.now_ms();
+    let origin = tr::Origin {
+        item_id: f.item.clone(),
+        asset_id: Some(f.asset.clone()),
+        language: "tr".into(),
+        provenance: Provenance::Imported,
+        provider: "import".into(),
+        model_id: None,
+        model_version: None,
+        source_fingerprint: "test".into(),
+        caption_kind: None,
+    };
+    let segs: Vec<NewSegment> = segs
+        .iter()
+        .map(|(a, b, t)| NewSegment::new(*a, *b, *t))
+        .collect();
+    f.lib.write(|c| {
+        let tx = c.transaction().unwrap();
+        let t = tr::save(&tx, &origin, Status::Ready, None, &segs, Some(12_000), now).unwrap();
+        tx.commit().unwrap();
+        let ids = tr::segments(c, &t.id)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        (t.id, ids)
+    })
+}
+
+/// The caption band (lower middle of a 9:16 frame) at `at_ms` of the
+/// clip, as small 8-bit gray pixels.
+fn caption_band(file: &Path, at_ms: i64) -> Vec<u8> {
+    let media = media_tools().unwrap();
+    let out = std::process::Command::new(&media.ffmpeg)
+        .args(["-v", "error", "-ss"])
+        .arg(format!("{}.{:03}", at_ms / 1000, at_ms % 1000))
+        .arg("-i")
+        .arg(file)
+        .args([
+            "-frames:v",
+            "1",
+            // The band where the captions sit (22 % above the bottom).
+            "-vf",
+            "crop=iw*0.8:ih*0.12:iw*0.1:ih*0.66,scale=64:16,format=gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+/// AC-63, SHO-08 (F9.3): captions from the transcript are burned in for
+/// exactly their time (±0.5 s, NFR-10); a corrected line is used and the
+/// transcript stays as it was; changing captions makes the file stale.
+#[test]
+fn captions_are_burned_in_at_their_time() {
+    use vv_persistence::shorts::{CaptionConfig, CaptionStyle};
+    let Some(f) = fixture() else {
+        eprintln!("skipped: media tools missing (node scripts/fetch-tools.mjs)");
+        return;
+    };
+    // Clip 2–8 s; one line from 4.0 to 6.0 s of the source = 2.0–4.0 s of the clip.
+    let (tid, segs) = transcript(&f, &[(4_000, 6_000, "İstanbul'da şöyle güzel bir gün")]);
+    let plain = create(&f, 2_000, 8_000, Framing::Blur);
+    render(&f, &plain);
+    let id = create(&f, 2_000, 8_000, Framing::Blur);
+    let now = f.lib.clock.now_ms();
+    let cfg = RenderConfig {
+        captions: Some(CaptionConfig {
+            transcript_id: tid.clone(),
+            style: CaptionStyle::Box,
+        }),
+        ..RenderConfig::default()
+    };
+    let mut fix = rows::CaptionOverrides::new();
+    fix.insert(segs[0].clone(), "  Ğüzel   bir gün, İzmir!  ".into());
+    let edited = f.lib.write(|c| {
+        rows::edit(
+            c,
+            &id,
+            &Edit {
+                config: Some(cfg.clone()),
+                overrides: Some(fix.clone()),
+                ..Edit::default()
+            },
+            Some(12_000),
+            now,
+        )
+        .unwrap()
+    });
+    assert_eq!(edited.caption_overrides[&segs[0]], "Ğüzel bir gün, İzmir!");
+    render(&f, &id);
+    assert_eq!(get(&f, &id).status, ShortStatus::Ready);
+    let (a, b) = (output(&f, &plain), output(&f, &id));
+    assert!(ffprobe(&b).duration_ms.abs_diff(6_000) <= 100);
+    // The dark box is there while the line is spoken, and only then.
+    let diff = |ms| {
+        let (x, y) = (caption_band(&a, ms), caption_band(&b, ms));
+        x.iter()
+            .zip(&y)
+            .map(|(p, q)| f64::from(p.abs_diff(*q)))
+            .sum::<f64>()
+            / x.len() as f64
+    };
+    for ms in [500, 1_400, 4_600, 5_500] {
+        assert!(
+            diff(ms) < 4.0,
+            "no caption expected at {ms} ms: {}",
+            diff(ms)
+        );
+    }
+    for ms in [2_100, 3_000, 3_900] {
+        assert!(
+            diff(ms) > 8.0,
+            "a caption expected at {ms} ms: {}",
+            diff(ms)
+        );
+    }
+    // The transcript itself is not changed by the correction.
+    let text = f.lib.write(|c| {
+        vv_persistence::transcripts::segments(c, &tid).unwrap()[0]
+            .text
+            .clone()
+    });
+    assert_eq!(text, "İstanbul'da şöyle güzel bir gün");
+    assert!(staging_is_clean(&f));
+
+    // Another style is another file (SHO-10); a title is not.
+    let now = f.lib.clock.now_ms();
+    let s = f.lib.write(|c| {
+        rows::edit(
+            c,
+            &id,
+            &Edit {
+                config: Some(RenderConfig {
+                    captions: Some(CaptionConfig {
+                        transcript_id: tid.clone(),
+                        style: CaptionStyle::Yellow,
+                    }),
+                    ..RenderConfig::default()
+                }),
+                ..Edit::default()
+            },
+            Some(12_000),
+            now,
+        )
+        .unwrap()
+    });
+    assert_eq!(s.status, ShortStatus::Stale);
+    // A deleted transcript fails the render with a reason, not a clip without captions.
+    f.lib
+        .write(|c| vv_persistence::transcripts::delete(c, &tid).unwrap());
+    let job = render(&f, &id);
+    let s = get(&f, &id);
+    assert_eq!(s.status, ShortStatus::Stale, "the old file stays");
+    let last = f.lib.write(|c| jobs::get(c, &job).unwrap());
+    assert_eq!(last.status, JobStatus::Failed);
+    assert_eq!(last.error_code.as_deref(), Some("FILE_MISSING"));
 }

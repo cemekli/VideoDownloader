@@ -1430,3 +1430,25 @@ STATE.md F9.2. SPEC §7.8 (SHO-01…SHO-03, SHO-07, SHO-09, SHO-12), §9.3 "Shor
 - **Ertelendi.** Döküm satırlarından aralık seçme ve cümle sınırına oturtma (SHO-04, P1) F9.3'te altyazıyla birlikte yapılacak; `ShortClip` modeli değişmez.
 
 **Kanıt.** `apps/desktop/src-tauri/tests/ipc.rs` (`shorts_commands_match_contract`: oluştur/düzenle/üret/iptal/sil, hata kodları, listede yol yok), `tests/media_protocol.rs` (`short_clips_are_served_by_clip_id_and_nothing_else`), `src/Shorts.test.tsx`, `src/ipc/client.test.ts` (komut argümanları sözleşmeyle aynı), `e2e/shorts.spec.ts` (12 s H.264 kaynakla uçtan uca; 3 s videoda kesilemez; axe).
+
+## ADR-0042: Kısa kliplerde yakılmış altyazı ve dökümden aralık seçme
+
+STATE.md F9.3. SPEC §7.8 (SHO-04, SHO-08), §11.8 (`render_config`, `caption_overrides`), §14.1 "Kodlama (M7)", AC-63, NFR-10.
+
+**Bağlam.** F9.1–F9.2 klibi kesip 9:16'ya yerleştiriyordu; altyazı ve döküm satırından seçim yoktu. Saklanan dökümlerde yalnız segment (satır) zamanı var; kelime zamanı saklanmıyor (whisper.cpp DTW kelime zamanlarını yalnız satır başlangıcı için kullanıyor, ADR-0032).
+
+**Karar.**
+
+- **Ayar.** `RenderConfig.captions = { transcriptId, style }` (stil: `bold` beyaz + siyah kontur, `box` koyu kutu üstünde beyaz, `yellow` sarı + siyah kontur). Alan yoksa JSON'a yazılmaz, böylece altyazısız eski kliplerin anahtarı değişmez. Kullanıcının satır düzeltmeleri `short_clip.caption_overrides`'ta segment kimliğine göre tutulur (boş metin satırı gizler); döküm hiç değişmez (SHO-08). Altyazı açıkken düzeltmeler de dosya anahtarına girer: düzeltme ya da stil değişince dosya `stale` olur (SHO-10). Döküm başka öğenin ya da silinmişse kayıt `FILE_MISSING` ile reddedilir; üretim anında silinmişse iş aynı kodla düşer, altyazısız dosya sessizce üretilmez.
+- **Satırlar** (`vv_ffmpeg::ass`). Aralığa düşen segmentler klibe kırpılır ve klip zamanına taşınır; satır sınırları dökümdeki zamanın aynısıdır (AC-63 ±0,5 s'nin kaynağı döküm zamanıdır). Uzun satır, çıktı genişliğine göre iki satıra sığacak parçalara kelime sınırında bölünür, süre parçaların uzunluğuna göre paylaştırılır; çakışan satırda önceki, sonraki başlayınca biter. Kelime kelime vurgu ertelendi: kelime zamanlarının saklanması (migration + yeniden döküm) ayrı iş.
+- **ASS ve filtre.** Metin ASS işaretine dönüşemez: `{`/`}` → `(`/`)`, `\` → `/`, kontrol karakterleri boşluk. ASS dosyası ve yazı tipi işin staging klasörüne yazılır, FFmpeg zaten o klasörde çalışır; grafik yalnız sabit göreli adları anar: `…,setsar=1,subtitles=filename=captions.ass:fontsdir=fonts[v]`. Böylece filtre sözdiziminde yol kaçışı gerekmez ve kullanıcı metni grafiğe hiç girmez. Altyazı son resme uygulanır; ASS `PlayRes` çıktı boyutudur. Yazı boyutu 9:16'da genişliğin %8,8'i, yatayda kısa kenarın %6,5'i; dikey klipte alttan %22 boşluk (platform düğmelerinin üstü).
+- **Yazı tipi.** Noto Sans Bold (SIL OFL 1.1; `crates/vv-ffmpeg/fonts/OFL.txt`), `include_bytes!` ile ikiliye gömülü (~430 KB), her işte staging'e yazılır. Her PC'de aynı görünüm ve Türkçe harfler garanti; sistem yazı tiplerine bakılmaz.
+- **Editör (SHO-04).** Kaynakta döküm varsa yanda döküm satırları: zamana tıklayınca oynar, "Start"/"End" klibin başını/sonunu o satıra koyar, aralıktaki satırlar işaretli; "Snap to lines" başı en yakın satır başına, sonu en yakın satır sonuna oturtur. "Captions" bölümü: yakma aç/kapa, döküm seçimi (birden fazlaysa), stil, aralıktaki satırların düzenlenebilir metni (değişen satır işaretli, "Undo change"). Videonun üstünde o anki altyazı seçilen stile yakın biçimde önizlenir (çerçeveleme değil, metin ve zaman önizlemesi).
+
+**Sonuçlar ve kanıt.**
+
+- `crates/vv-engine/tests/shorts.rs::captions_are_burned_in_at_their_time` (gerçek FFmpeg + libass): kaynakta 4,0–6,0 s'deki satır, 2–8 s klipte 2,0–4,0 s arasında görünür (2,1/3,0/3,9 s'de altyazı bandı değişmiş, 1,4 ve 4,6 s'de aynı); düzeltilmiş Türkçe metin kullanılır, döküm aynı kalır; stil değişikliği `stale`; silinmiş döküm `FILE_MISSING`.
+- `crates/vv-ffmpeg/tests/ffmpeg.rs`: metin temizleme, satır zamanları ve bölme, ASS başlığı/stil/zaman biçimi, filtre kuyruğu.
+- `apps/desktop/src-tauri/tests/ipc.rs`: altyazı ve düzeltmelerle `update_short`, yabancı döküm reddi.
+- `src/Shorts.test.tsx`, `e2e/shorts.spec.ts` (satırdan aralık, oturtma, düzeltilmiş altyazı önizlemesi, axe).
+- Ertelenen: kelime kelime vurgu (kelime zamanları saklanınca), yazı tipi lisansının uygulama içi "lisanslar" ekranında gösterilmesi (F4 kurulum paketiyle).

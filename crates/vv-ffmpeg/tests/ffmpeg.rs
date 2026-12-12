@@ -254,6 +254,7 @@ fn clip(w: u32, h: u32, framing: Framing) -> ShortRender {
         src_height: h,
         framing,
         encoder: Encoder::MediaFoundation,
+        captions: false,
     }
 }
 
@@ -380,4 +381,104 @@ fn short_progress_lines() {
         short::check_range(0, 6_000, Some(5_000)),
         Err(short::ShortError::BadRange)
     );
+}
+
+/// SHO-08 (F9.3): caption text can't become ASS markup and keeps Turkish letters.
+#[test]
+fn caption_text_is_cleaned() {
+    use vv_ffmpeg::ass;
+    assert_eq!(
+        ass::clean("  Merhaba\n{\\b1}dünya\\N  "),
+        "Merhaba (/b1)dünya/N"
+    );
+    assert_eq!(ass::clean("İĞÜŞÖÇ ığüşöç\t\u{7}"), "İĞÜŞÖÇ ığüşöç");
+    assert_eq!(ass::clean(" \n "), "");
+}
+
+/// AC-63 (F9.3): caption times are the transcript's, moved to clip time and
+/// cut to the clip; long text is split at words with the time shared.
+#[test]
+fn caption_lines_follow_the_transcript() {
+    use vv_ffmpeg::ass::{self, CaptionLine, Segment};
+    let seg = |a, b, t: &str| Segment {
+        start_ms: a,
+        end_ms: b,
+        text: t.into(),
+    };
+    let lines = ass::caption_lines(
+        &[
+            seg(500, 1_500, "önce"),
+            seg(1_800, 4_000, "Birinci satır"),
+            seg(4_000, 6_000, "ikinci"),
+            seg(9_000, 12_000, "kesilen son satır"),
+            seg(20_000, 21_000, "dışarıda"),
+        ],
+        1_000,
+        10_000,
+        1080,
+        1920,
+    );
+    let line = |a, b, t: &str| CaptionLine {
+        start_ms: a,
+        end_ms: b,
+        text: t.into(),
+    };
+    assert_eq!(
+        lines,
+        vec![
+            line(0, 500, "önce"),
+            line(800, 3_000, "Birinci satır"),
+            line(3_000, 5_000, "ikinci"),
+            line(8_000, 9_000, "kesilen son satır"),
+        ]
+    );
+
+    // A long segment becomes pieces that fit two lines, in order, covering it.
+    let long = "Bu çok uzun bir cümle ve bir kısa videonun ekranına tek seferde sığmaz, o yüzden parçalara bölünür";
+    let parts = ass::caption_lines(&[seg(0, 10_000, long)], 0, 10_000, 1080, 1920);
+    assert!(parts.len() >= 2, "{parts:?}");
+    assert_eq!(parts.first().unwrap().start_ms, 0);
+    assert_eq!(parts.last().unwrap().end_ms, 10_000);
+    assert!(parts.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        long
+    );
+    // A wide clip has room for more on a line.
+    let wide = ass::caption_lines(&[seg(0, 10_000, long)], 0, 10_000, 1920, 1080);
+    assert!(wide.len() < parts.len());
+}
+
+/// SHO-08 (F9.3): the ASS file names the bundled font, is sized for the
+/// output, and the graph reads it by a fixed relative name.
+#[test]
+fn ass_file_and_caption_filter() {
+    use vv_ffmpeg::ass::{self, CaptionLine, CaptionStyle};
+    let l = [CaptionLine {
+        start_ms: 1_234,
+        end_ms: 3_725_996,
+        text: "Şimdi {\\pos(0,0)}bak".into(),
+    }];
+    let a = ass::ass(&l, CaptionStyle::Box, 1080, 1920);
+    assert!(a.contains("PlayResX: 1080\nPlayResY: 1920\n"));
+    assert!(a.contains("Style: Default,Noto Sans,95,"));
+    assert!(a.contains(",3,")); // BorderStyle 3: the box
+    assert!(a.contains("Dialogue: 0,0:00:01.23,1:02:06.00,Default,,0,0,0,,Şimdi (/pos(0,0))bak\n"));
+    assert!(ass::ass(&l, CaptionStyle::Yellow, 1920, 1080).contains("&H0000FFFF"));
+    assert!(ass::FONT.len() > 100_000);
+
+    let r = ShortRender {
+        captions: true,
+        ..clip(1920, 1080, Framing::Blur)
+    };
+    let g = short::filter(&r);
+    assert!(
+        g.ends_with("setsar=1,subtitles=filename=captions.ass:fontsdir=fonts[v]"),
+        "{g}"
+    );
+    assert!(!short::filter(&clip(1920, 1080, Framing::Blur)).contains("subtitles"));
 }
