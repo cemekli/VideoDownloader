@@ -7,6 +7,7 @@
 
 pub mod args;
 pub mod probe;
+pub mod short;
 
 pub use probe::{
     classify, parse_probe_json, AudioTrack, Container, ProbeError, ProbeReport, Probed,

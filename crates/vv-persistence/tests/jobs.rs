@@ -650,8 +650,21 @@ fn every_kind_and_state_round_trips() {
     for s in JobStatus::ALL {
         assert_eq!(JobStatus::parse(s.as_str()), Some(*s));
     }
-    assert_eq!(JobKind::ALL.len(), 16);
+    assert_eq!(JobKind::ALL.len(), 18);
     assert_eq!(JobStatus::ALL.len(), 10);
+}
+
+/// Every kind the code knows is a type the `job.type` CHECK accepts
+/// (migration 0019 widened it in place for the F9 kinds).
+#[test]
+fn the_database_accepts_every_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path());
+    let c = db.writer();
+    for (k, kind) in JobKind::ALL.iter().enumerate() {
+        let id = add(c, *kind, &format!("every-kind-{k}"), 1);
+        assert_eq!(jobs::get(c, &id).unwrap().kind, *kind);
+    }
 }
 
 /// "Clear finished" (Downloads, AI Processing): finished jobs of the given

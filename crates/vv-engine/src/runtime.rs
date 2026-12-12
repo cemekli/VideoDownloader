@@ -16,7 +16,9 @@
 //! and block themselves, waiting ones are blocked by `jobs::set_offline`.
 
 use crate::context::{Context, Store};
-use crate::{captions, download, embed, metadata, models, screen_text, storage_move, transcribe};
+use crate::{
+    captions, download, embed, metadata, models, screen_text, shorts, storage_move, transcribe,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -45,6 +47,9 @@ pub const POOLS: &[(&[JobKind], usize)] = &[
         ],
         1,
     ),
+    // One clip at a time: encoding uses most cores (F9.1). Apart from the
+    // AI pool, so a long "read all" run does not hold clips back.
+    (&[JobKind::RenderShort], 1),
 ];
 
 pub struct Engine<S: Store> {
@@ -218,6 +223,7 @@ pub fn dispatch<S: Store>(cx: &Context<S>, kind: JobKind, lease: jobs::Lease) {
         JobKind::Transcription => transcribe::run(cx, lease),
         JobKind::Embedding | JobKind::Reindex => embed::run(cx, lease),
         JobKind::Ocr => screen_text::run(cx, lease),
+        JobKind::RenderShort => shorts::run(cx, lease),
         _ => {}
     }
 }
@@ -226,6 +232,9 @@ fn tick<S: Store>(cx: &Arc<Context<S>>) {
     let now = cx.now();
     cx.store.write(|c| {
         let _ = jobs::reclaim_expired(c, now);
+        // Clips whose job ended without their handler (cancelled while
+        // queued, a crash) get their settled status (F9.1).
+        let _ = shorts::settle_orphans(c, now);
     });
     // Handles are detached: each job thread ends on its own.
     drop(claim_all(cx));
