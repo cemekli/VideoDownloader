@@ -2,10 +2,10 @@
 
 | Bilgi | Değer |
 |---|---|
-| Son güncelleme | 14 Kasım 2026 |
-| Referans belge | [SPEC.md](./SPEC.md) v1.9 |
+| Son güncelleme | 12 Aralık 2026 |
+| Referans belge | [SPEC.md](./SPEC.md) v1.10 |
 | Aktif faz | **F7 — Anlamsal ve görsel arama** (F0–F3, F6 ✅; F4 ertelendi; F5'te elle testler bekliyor) |
-| Genel ilerleme | 52 / 74 alt görev doğrulandı |
+| Genel ilerleme | 55 / 81 alt görev doğrulandı (F9 Shorts eklendi, 12 Ara 2026) |
 | Tek komutla doğrulama | `npm run verify` → `test-artifacts/verify/report.md` |
 | Son doğrulama | 9 Kasım 2026: GitHub Actions (windows-latest + ubuntu-latest) tüm kapılar geçti, [CI #42674665024](https://github.com/cemekli/VideoDownloader/actions/runs/42674665024) (PR #35). |
 
@@ -44,6 +44,7 @@ Bu dosya projenin tek durum kaynağıdır. Her faz bir **çıktı** üretir ve b
 | F6 | Transkript ve zaman kodlu arama | M4 | AI V2 sürümü | ✅ |
 | F7 | Anlamsal ve görsel arama | M5 | Hibrit ve görsel arama | 🟨 başladı (F7.1 ✅, F7.2 ✅, F7.3 ✅, F7.4 🟨) |
 | F8 | Android | M6 | Android uygulaması | ⬜ |
+| F9 | Shorts — kısa video üretimi | M7 | Elle ve AI önerili 9:16 klip üreten Shorts bölümü | ⬜ |
 
 ## Test altyapısı
 
@@ -284,6 +285,30 @@ Her faz bu altyapının üzerine test ekler. Komutlar depo kökünden çalışı
 
 ---
 
+## F9 — Shorts: kısa video üretimi (M7)
+
+**Hedef:** Uzun videolardan elle ya da AI'ın önerdiği anlardan 15 s – 2 dk'lık kısa video üretmek (SPEC §7.8, §17.5).
+
+**Çıktı:** Sol menüde "Shorts" bölümü; 9:16 çerçeveleme, isteğe bağlı yakılmış altyazı, yerel kodlama; OpenAI uyumlu API (OpenRouter veya yerel Ollama) ile öne çıkan an adayları, onaylanmadan üretim yok.
+
+**Bağımlılıklar:** Elle kesme yalnız yerel medya ve FFmpeg ister (F3). Altyazı ve AI önerisi zaman kodlu döküm ister (F6). OCR (F7.4) varsa AI'a ek kanıt. F8'den bağımsız.
+
+| ID | Alt görev | SPEC bağı | Doğrulama | Durum |
+|---|---|---|---|---|
+| F9.1 | Kodlayıcı kararı ve klip üretim çekirdeği: ADR (Windows Media Foundation `h264_mf`/`aac_mf`, ADR-0006 ile ilişki, donanım kodlayıcıları), migration (`ShortClip`), `render_short` işi (staging, ilerleme, iptal, açılış uzlaştırması), tipli filtre grafiği (özgün oran, ortadan kırp, bulanık arka plan, elle kırpma konumu), yeniden üretim ve `stale` | SHO-05…07, SHO-10, §14.1, DEC-18 | AC-61, AC-62; Windows'ta kalite/hız ölçümü | ⬜ |
+| F9.2 | Shorts ekranı ve elle seçim: sol menüde "Shorts", klip listesi, oynat ve klasörde göster; Player üzerinde başlangıç/bitiş işaretleri ve ince ayar, döküm satırlarından aralık seçme, segment sınırına oturtma, başlık/açıklama, kaynak silinmiş durumu, yayımlama hakkı notu | SHO-01…04, SHO-07, SHO-09, SHO-12, §9.3 | AC-64; birim + E2E | ⬜ |
+| F9.3 | Altyazı yakma: aralıktaki segmentlerden ASS üretimi (kelime zamanı varsa kelime kelime vurgu), hazır stiller, yazı tipi paketleme ve lisansı, üretim öncesi altyazı düzeltme (döküm değişmez) | SHO-08 | AC-63 (TR/EN, ±0,5 s) | ⬜ |
+| F9.4 | Öne çıkan an önerisi altyapısı: migration (`HighlightRun`, `HighlightCandidate`), `suggest_highlights` işi, istem ve JSON şeması, aday doğrulama (sınır, süre, alıntı), uzun döküm parçalama, harici adres izni ve kapsam ekranı, OpenRouter ZDR tercihi, gönderilen miktarın gösterimi | AI-D01…AI-D08, AI-C06, AI-C07 | AC-65, AC-66, AC-67 | ⬜ |
+| F9.5 | Aday inceleme ekranı: adayları gerekçe ve alıntıyla listele, önizle, aralığı düzenle, kabul/ret, toplu kabul ve toplu üretim; dökümsüz videoda yönlendirme | SHO-11, SHO-13 | AC-68; birim + E2E | ⬜ |
+| F9.6 | Öneri kalitesi ve maliyet ölçümü: TR/EN fixture dökümlerde geçerli aday oranı, token ve süre; yerel model (Ollama) ile OpenRouter modellerinin karşılaştırması; varsayılan model önerisi | DEC-19 | `docs/highlights-quality.md` raporu | ⬜ |
+| F9.7 | Otomatik kadraj araştırması (P2): yüz/konuşmacı takibiyle 9:16 kırpma yolu, Windows yerleşik yüz algılama ya da yerel model, elle düzeltme | SHO-14, DEC-20 | ADR + gerçek videoda deneme | ⬜ |
+
+**Önerilen sıra:** F9.1 → F9.2 (elle short uçtan uca çalışır) → F9.3 → F9.4 → F9.5 → F9.6; F9.7 isteğe bağlı.
+
+**Çıkış kapısı:** SPEC §26.6.
+
+---
+
 ## Engeller ve açık noktalar
 
 | Tarih | Konu | Etki | Gereken |
@@ -303,6 +328,7 @@ Kaldığımız yer ve ilk adımlar: [HANDOFF.md](./HANDOFF.md).
 
 | Tarih | Değişiklik |
 |---|---|
+| 12 Ara 2026 | F9 Shorts fazı eklendi (Cuma'nın isteği; SPEC v1.10, M7): 7 alt görev F9.1–F9.7. Genel ilerleme sayacı tablodan yeniden sayıldı: 55 / 81. |
 | 12 Ara 2026 | Downloads: ilerleme satırı yüzde (yalnız kesin toplamda; tahminde "about" kalır, AC-09), hız ve kalan süre gösterir (yt-dlp'nin `speed`/`eta` değerleri; migration 0018 `job.speed_bps`, `job.eta_seconds`). Hata/bekleyen işlerde "Details" açılır: araç veya dosya sisteminin redakte mesajı ve hata kodu (`JobDto.errorMessage`). Medya klasörüne ulaşılamazsa mesaj klasörün yolunu verir; dosya yerleştirme hataları OS mesajını taşır. `storage_root` metni kilitli (BitLocker) sürücüyü de anar. |
 | 11 Ara 2026 | Sessions: VK Video (vkvideo.ru) ayrı satır (Cuma'nın isteği). VK platformunun ikinci sitesi: giriş vkvideo.ru'da açılır, oturum VK oturumu olarak saklanır (tüm VK çerez alanları) ve etiketinden ("VK Video · ...") ayırt edilir; migration yok. Not: yt-dlp VK isteğini hâlâ vk.com'a gönderir. |
 | 13 Kas 2026 | F6 bitti: F6.3 (Stanford 1:12:41, Medium, sorunsuz) ve F6.6 (bellek, Light/Balanced işlemci düşüşü) Cuma'nın Windows denemesinden geçti. |
