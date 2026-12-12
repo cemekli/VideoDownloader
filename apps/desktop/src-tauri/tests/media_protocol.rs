@@ -333,3 +333,108 @@ fn library_assets_are_served_by_id_and_nothing_else() {
         StatusCode::PARTIAL_CONTENT
     );
 }
+
+#[test]
+fn short_clips_are_served_by_clip_id_and_nothing_else() {
+    use vv_desktop::library::LibraryState;
+    use vv_desktop::media_protocol::dispatch;
+    use vv_persistence::library::repo::{self, LibraryItem, MediaAsset, StorageRoot};
+    use vv_persistence::library::*;
+    use vv_persistence::shorts::{self, Framing, NewShort, Origin, RenderConfig};
+
+    let d = tempfile::tempdir().unwrap();
+    let videos = d.path().join("videos");
+    std::fs::create_dir_all(videos.join("shorts")).unwrap();
+    std::fs::copy(media_dir().join(FILE), videos.join("shorts/c-1.mp4")).unwrap();
+    std::fs::write(videos.join("secret.mp4"), b"secret").unwrap();
+
+    let st = LibraryState::default();
+    st.open(&d.path().join("data"), None).unwrap();
+    let lib = st.get().unwrap();
+    let (ready, escape, draft) = lib
+        .write(|c| {
+            let it = LibraryItem::new(ItemKind::LocalVideo, SourcePlatform::Local, 1);
+            repo::insert_item(c, &it).unwrap();
+            let root = StorageRoot {
+                id: new_id(),
+                kind: StorageRootKind::ExternalImport,
+                label: "v".into(),
+                path: videos.to_string_lossy().into_owned(),
+                volume_id: None,
+                status: StorageRootStatus::Available,
+                created_at: 1,
+                last_verified_at: None,
+            };
+            repo::insert_storage_root(c, &root).unwrap();
+            let a = MediaAsset::new(
+                &it.id,
+                AssetRole::Original,
+                MediaKind::Video,
+                StorageKind::ExternalReference,
+                &root.id,
+                "secret.mp4",
+                1,
+            );
+            repo::insert_media_asset(c, &a).unwrap();
+            let make = |c: &vv_persistence::rusqlite::Connection| {
+                shorts::create(
+                    c,
+                    &NewShort {
+                        source_item_id: &it.id,
+                        source_asset_id: &a.id,
+                        source_fingerprint: "fp",
+                        duration_ms: None,
+                        start_ms: 0,
+                        end_ms: 10_000,
+                        title: "Clip",
+                        description: None,
+                        origin: Origin::Manual,
+                        proposal_id: None,
+                        config: RenderConfig {
+                            version: 1,
+                            framing: Framing::Blur,
+                            position: None,
+                        },
+                    },
+                    1,
+                )
+                .unwrap()
+            };
+            let ready = make(c);
+            let escape = make(c);
+            let draft = make(c);
+            let key = ready.key();
+            shorts::finish(c, &ready.id, &root.id, "shorts/c-1.mp4", 1, &key, 2).unwrap();
+            shorts::finish(c, &escape.id, &root.id, "shorts/../secret.mp4", 1, &key, 2).unwrap();
+            Ok((ready.id, escape.id, draft.id))
+        })
+        .unwrap();
+
+    let res = dispatch(
+        &st,
+        None,
+        &get(&format!("/short/{ready}"), Some("bytes=0-99")),
+    );
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(header_of(&res, header::CONTENT_TYPE), "video/mp4");
+    assert_eq!(res.body().len(), 100);
+    // A path out of `shorts/`, a clip with no file, an unknown or bad id.
+    for path in [
+        format!("/short/{escape}"),
+        format!("/short/{draft}"),
+        format!("/short/{}", new_id()),
+        "/short/../videos/secret.mp4".to_owned(),
+        "/short/".to_owned(),
+    ] {
+        assert_eq!(
+            dispatch(&st, None, &get(&path, None)).status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    // A clip id is not an asset id.
+    assert_eq!(
+        dispatch(&st, None, &get(&format!("/{ready}"), None)).status(),
+        StatusCode::NOT_FOUND
+    );
+}

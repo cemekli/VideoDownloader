@@ -345,7 +345,7 @@ fn render<S: Store>(w: &Work<'_, S>, short_id: &str, dir: &Path) {
     match done {
         Ok(old) => {
             if let Some((root_id, old_ref)) = old {
-                remove_output(cx, &root_id, &old_ref);
+                cx.store.read(|c| remove_output(c, &root_id, &old_ref));
             }
         }
         Err(()) => {
@@ -384,11 +384,10 @@ pub fn classify_failure(stderr: &str) -> (ErrorCode, &'static str) {
 
 /// Removes a clip file the clip no longer points at. Only inside its root's
 /// `shorts` folder.
-pub fn remove_output<S: Store>(cx: &Context<S>, root_id: &str, output_ref: &str) {
-    let root = cx
-        .store
-        .read(|c| repo::get_storage_root(c, root_id).ok().flatten());
-    let Some(root) = root else { return };
+pub fn remove_output(c: &Connection, root_id: &str, output_ref: &str) {
+    let Some(root) = repo::get_storage_root(c, root_id).ok().flatten() else {
+        return;
+    };
     let base = Path::new(&root.path).join(SHORTS_DIR);
     let Some(name) = output_ref.strip_prefix(&format!("{SHORTS_DIR}/")) else {
         return;
@@ -408,6 +407,10 @@ pub fn output_path(c: &Connection, s: &ShortClip) -> Option<PathBuf> {
         .output_ref
         .as_deref()?
         .strip_prefix(&format!("{SHORTS_DIR}/"))?;
+    // Only a plain file name inside `shorts/`: never a path out of it.
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
+        return None;
+    }
     let p = Path::new(&root.path).join(SHORTS_DIR).join(name);
     p.is_file().then_some(p)
 }

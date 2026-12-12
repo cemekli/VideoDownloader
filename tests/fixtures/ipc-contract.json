@@ -3193,6 +3193,250 @@
           "canRemovePartial": false
         }
       }
+    },
+    "list_shorts": {
+      "args": {},
+      "response": {
+        "shorts": [
+          {
+            "id": "00000000-0000-4000-8000-00000000f101",
+            "title": "Sahilde yürüyüş",
+            "description": "Kısa açıklama",
+            "sourceItemId": "00000000-0000-4000-8000-000000000001",
+            "sourceTitle": "Deniz kenarında sabah",
+            "startMs": 61500,
+            "endMs": 121500,
+            "framing": "blur",
+            "position": null,
+            "origin": "manual",
+            "status": "ready",
+            "errorCode": null,
+            "sizeBytes": 48211000,
+            "url": "vvmedia://localhost/short/00000000-0000-4000-8000-00000000f101",
+            "createdAt": 1794000090000,
+            "updatedAt": 1794000160000,
+            "renderedAt": 1794000160000,
+            "job": {
+              "id": "00000000-0000-4000-8000-00000000f201",
+              "kind": "render_short",
+              "itemId": "00000000-0000-4000-8000-000000000001",
+              "itemTitle": "Deniz kenarında sabah",
+              "itemPlatform": "youtube",
+              "status": "succeeded",
+              "phase": "encode",
+              "bytesDone": null,
+              "bytesTotal": null,
+              "bytesEstimate": null,
+              "unitsDone": 60000,
+              "unitsTotal": 60000,
+              "preset": null,
+              "attempts": 1,
+              "maxAttempts": 1,
+              "errorCode": null,
+              "errorMessage": null,
+              "speedBps": null,
+              "etaSeconds": null,
+              "blockedReason": null,
+              "nextRetryAt": null,
+              "partialBytes": 0,
+              "createdAt": 1794000100000,
+              "updatedAt": 1794000160000,
+              "finishedAt": 1794000160000,
+              "canRetry": false,
+              "canCancel": false,
+              "canRemovePartial": false
+            }
+          }
+        ]
+      }
+    },
+    "create_short": {
+      "args": {
+        "short": {
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "assetId": "00000000-0000-4000-8000-00000000a001",
+          "startMs": 61500,
+          "endMs": 121500,
+          "title": "Sahilde yürüyüş",
+          "framing": "manual",
+          "position": 1000
+        }
+      },
+      "response": {
+        "id": "00000000-0000-4000-8000-00000000f101",
+        "title": "Sahilde yürüyüş",
+        "description": "Kısa açıklama",
+        "sourceItemId": "00000000-0000-4000-8000-000000000001",
+        "sourceTitle": "Deniz kenarında sabah",
+        "startMs": 61500,
+        "endMs": 121500,
+        "framing": "manual",
+        "position": 1000,
+        "origin": "manual",
+        "status": "draft",
+        "errorCode": null,
+        "sizeBytes": null,
+        "url": null,
+        "createdAt": 1794000090000,
+        "updatedAt": 1794000160000,
+        "renderedAt": null,
+        "job": null
+      }
+    },
+    "update_short": {
+      "args": {
+        "short": {
+          "id": "00000000-0000-4000-8000-00000000f101",
+          "startMs": 61500,
+          "endMs": 121500,
+          "title": "Sahilde yürüyüş",
+          "description": null,
+          "framing": "manual",
+          "position": 1000
+        }
+      },
+      "response": {
+        "id": "00000000-0000-4000-8000-00000000f101",
+        "title": "Sahilde yürüyüş",
+        "description": "Kısa açıklama",
+        "sourceItemId": "00000000-0000-4000-8000-000000000001",
+        "sourceTitle": "Deniz kenarında sabah",
+        "startMs": 61500,
+        "endMs": 121500,
+        "framing": "manual",
+        "position": 1000,
+        "origin": "manual",
+        "status": "draft",
+        "errorCode": null,
+        "sizeBytes": null,
+        "url": null,
+        "createdAt": 1794000090000,
+        "updatedAt": 1794000160000,
+        "renderedAt": null,
+        "job": null
+      }
+    },
+    "render_short": {
+      "args": {
+        "id": "00000000-0000-4000-8000-00000000f101"
+      },
+      "response": {
+        "id": "00000000-0000-4000-8000-00000000f101",
+        "title": "Sahilde yürüyüş",
+        "description": "Kısa açıklama",
+        "sourceItemId": "00000000-0000-4000-8000-000000000001",
+        "sourceTitle": "Deniz kenarında sabah",
+        "startMs": 61500,
+        "endMs": 121500,
+        "framing": "manual",
+        "position": 1000,
+        "origin": "manual",
+        "status": "queued",
+        "errorCode": null,
+        "sizeBytes": null,
+        "url": null,
+        "createdAt": 1794000090000,
+        "updatedAt": 1794000160000,
+        "renderedAt": null,
+        "job": {
+          "id": "00000000-0000-4000-8000-00000000f201",
+          "kind": "render_short",
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "itemTitle": "Deniz kenarında sabah",
+          "itemPlatform": "youtube",
+          "status": "queued",
+          "phase": null,
+          "bytesDone": null,
+          "bytesTotal": null,
+          "bytesEstimate": null,
+          "unitsDone": null,
+          "unitsTotal": null,
+          "preset": null,
+          "attempts": 0,
+          "maxAttempts": 1,
+          "errorCode": null,
+          "errorMessage": null,
+          "speedBps": null,
+          "etaSeconds": null,
+          "blockedReason": null,
+          "nextRetryAt": null,
+          "partialBytes": 0,
+          "createdAt": 1794000100000,
+          "updatedAt": 1794000160000,
+          "finishedAt": null,
+          "canRetry": false,
+          "canCancel": true,
+          "canRemovePartial": false
+        }
+      }
+    },
+    "cancel_short": {
+      "args": {
+        "id": "00000000-0000-4000-8000-00000000f101"
+      },
+      "response": {
+        "id": "00000000-0000-4000-8000-00000000f101",
+        "title": "Sahilde yürüyüş",
+        "description": "Kısa açıklama",
+        "sourceItemId": "00000000-0000-4000-8000-000000000001",
+        "sourceTitle": "Deniz kenarında sabah",
+        "startMs": 61500,
+        "endMs": 121500,
+        "framing": "manual",
+        "position": 1000,
+        "origin": "manual",
+        "status": "draft",
+        "errorCode": null,
+        "sizeBytes": null,
+        "url": null,
+        "createdAt": 1794000090000,
+        "updatedAt": 1794000160000,
+        "renderedAt": null,
+        "job": {
+          "id": "00000000-0000-4000-8000-00000000f201",
+          "kind": "render_short",
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "itemTitle": "Deniz kenarında sabah",
+          "itemPlatform": "youtube",
+          "status": "canceled",
+          "phase": null,
+          "bytesDone": null,
+          "bytesTotal": null,
+          "bytesEstimate": null,
+          "unitsDone": null,
+          "unitsTotal": null,
+          "preset": null,
+          "attempts": 0,
+          "maxAttempts": 1,
+          "errorCode": null,
+          "errorMessage": null,
+          "speedBps": null,
+          "etaSeconds": null,
+          "blockedReason": null,
+          "nextRetryAt": null,
+          "partialBytes": 0,
+          "createdAt": 1794000100000,
+          "updatedAt": 1794000160000,
+          "finishedAt": 1794000095000,
+          "canRetry": false,
+          "canCancel": false,
+          "canRemovePartial": false
+        }
+      }
+    },
+    "delete_short": {
+      "args": {
+        "id": "00000000-0000-4000-8000-00000000f101"
+      },
+      "response": {
+        "shorts": []
+      }
+    },
+    "reveal_short": {
+      "args": {
+        "id": "00000000-0000-4000-8000-00000000f101"
+      },
+      "response": null
     }
   },
   "domainError": {

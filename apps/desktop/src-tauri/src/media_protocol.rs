@@ -192,6 +192,21 @@ pub fn handle_asset(
         return r;
     }
     let id = request.uri().path().trim_start_matches('/');
+    // A short clip (F9.2): `short/<clip-id>`, resolved from its row.
+    if let Some(short) = id.strip_prefix("short/") {
+        if !crate::thumb_protocol::valid_id(short) {
+            return plain(StatusCode::NOT_FOUND);
+        }
+        let file = state
+            .get()
+            .and_then(|lib| lib.reader())
+            .ok()
+            .and_then(|c| crate::shorts_commands::short_file(&c, short));
+        return match file {
+            Some(path) => serve(&path, request),
+            None => plain(StatusCode::NOT_FOUND),
+        };
+    }
     if !crate::thumb_protocol::valid_id(id) {
         return plain(StatusCode::NOT_FOUND);
     }
@@ -221,7 +236,9 @@ pub fn dispatch(
 ) -> Response<Body> {
     let name = request.uri().path().trim_start_matches('/');
     match e2e_root {
-        Some(root) if !crate::thumb_protocol::valid_id(name) => handle(root, request),
+        Some(root) if !crate::thumb_protocol::valid_id(name) && !name.starts_with("short/") => {
+            handle(root, request)
+        }
         _ => handle_asset(state, request),
     }
 }

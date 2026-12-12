@@ -414,7 +414,7 @@ fn a_clip_outlives_its_source() {
     assert!(f.lib.write(|c| shorts::request(c, &id, now)).is_err());
     // Deleting the clip gives its file's place; the caller removes it.
     let (root, rel) = f.lib.write(|c| rows::delete(c, &id)).unwrap().unwrap();
-    shorts::remove_output(f.lib.cx(), &root, &rel);
+    f.lib.write(|c| shorts::remove_output(c, &root, &rel));
     assert!(!file.exists());
 }
 

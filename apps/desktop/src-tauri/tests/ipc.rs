@@ -304,6 +304,13 @@ fn main_capability_grants_only_app_commands() {
         "allow-get-item-screen-text",
         "allow-read-screen-text",
         "allow-cancel-screen-text",
+        "allow-list-shorts",
+        "allow-create-short",
+        "allow-update-short",
+        "allow-render-short",
+        "allow-cancel-short",
+        "allow-delete-short",
+        "allow-reveal-short",
         "allow-list-transcripts",
         "allow-get-transcript",
         "allow-fetch-captions",
@@ -2324,4 +2331,140 @@ fn transcript_commands_match_contract_and_queue_captions() {
         let s = v.to_string();
         assert!(!s.contains(&*d.path().to_string_lossy()), "no paths: {s}");
     }
+}
+
+/// STATE.md F9.2, SPEC §7.8 (SHO-01…SHO-03, SHO-07, SHO-09, SHO-10): a draft
+/// clip of an item's video, changed, queued for a render, cancelled back to
+/// draft, refused outside the rules, and deleted; no path reaches the UI.
+#[test]
+fn shorts_commands_match_contract() {
+    use vv_persistence::library::repo::{MediaAsset, StorageRoot};
+    use vv_persistence::library::*;
+    let d = tempfile::tempdir().unwrap();
+    let (app, id) = app_with_library(d.path());
+    let w = window(&app, "main");
+    let c = contract();
+    let spec = |cmd: &str| c["commands"][cmd]["response"].clone();
+
+    let l = ok(&w, "list_shorts", json!({}));
+    assert_same_shape(&l, &spec("list_shorts"), "list_shorts");
+    assert_eq!(l["shorts"], json!([]));
+    // A bookmark has no video file to cut (SHO-02).
+    let args = |asset: &str, start: i64, end: i64| json!({ "short": { "itemId": id, "assetId": asset, "startMs": start, "endMs": end, "title": "Sabah", "framing": "blur", "position": null } });
+    let e = invoke(&w, "create_short", args("nope", 0, 60_000), app_origin()).unwrap_err();
+    assert_eq!(e["code"], "FILE_MISSING");
+
+    let asset = {
+        let mut db =
+            Database::open(&d.path().join("db/library.sqlite"), &OpenOptions::default()).unwrap();
+        let c = db.writer();
+        let root = StorageRoot {
+            id: new_id(),
+            kind: StorageRootKind::ExternalImport,
+            label: "Videos".into(),
+            path: d.path().to_string_lossy().into_owned(),
+            volume_id: None,
+            status: StorageRootStatus::Available,
+            created_at: 1,
+            last_verified_at: None,
+        };
+        repo::insert_storage_root(c, &root).unwrap();
+        let mut a = MediaAsset::new(
+            &id,
+            AssetRole::Original,
+            MediaKind::Video,
+            StorageKind::ExternalReference,
+            &root.id,
+            "clip.mp4",
+            1,
+        );
+        a.width = Some(1920);
+        a.height = Some(1080);
+        a.duration_ms = Some(372_000);
+        a.size_bytes = Some(1_000);
+        repo::insert_media_asset(c, &a).unwrap();
+        a.id
+    };
+    for (a, b) in [(0, 4_000), (0, 200_000), (370_000, 380_000)] {
+        let e = invoke(&w, "create_short", args(&asset, a, b), app_origin()).unwrap_err();
+        assert_eq!(e["code"], "INPUT_REJECTED", "{a}–{b}");
+    }
+    let s = ok(&w, "create_short", args(&asset, 60_000, 120_000));
+    assert_same_shape(
+        &s,
+        &with_nulls_of(&s, &spec("create_short")),
+        "create_short",
+    );
+    assert_eq!(
+        (
+            s["status"].as_str(),
+            s["sourceTitle"].as_str(),
+            s["framing"].as_str()
+        ),
+        (Some("draft"), Some("Deniz kenarında sabah"), Some("blur"))
+    );
+    assert!(s["url"].is_null() && s["job"].is_null());
+    let sid = s["id"].as_str().unwrap().to_owned();
+
+    let u = ok(
+        &w,
+        "update_short",
+        json!({ "short": { "id": sid, "startMs": 61_500, "endMs": 121_500, "title": "  Sahilde yürüyüş ", "description": "", "framing": "manual", "position": 1200 } }),
+    );
+    assert_same_shape(
+        &u,
+        &with_nulls_of(&u, &spec("update_short")),
+        "update_short",
+    );
+    assert_eq!(
+        (
+            u["title"].as_str(),
+            u["startMs"].as_i64(),
+            u["position"].as_i64()
+        ),
+        (Some("Sahilde yürüyüş"), Some(61_500), Some(1000))
+    );
+    assert!(u["description"].is_null());
+
+    let r = ok(&w, "render_short", json!({ "id": sid }));
+    assert_same_shape(
+        &r,
+        &with_nulls_of(&r, &spec("render_short")),
+        "render_short",
+    );
+    assert_eq!(r["status"], "queued");
+    assert_eq!(r["job"]["kind"], "render_short");
+    // Not changed while it is being made.
+    let e = invoke(
+        &w,
+        "update_short",
+        json!({ "short": { "id": sid, "startMs": 0, "endMs": 60_000, "title": "x", "description": null, "framing": "blur", "position": null } }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "REVISION_CONFLICT");
+    let x = ok(&w, "cancel_short", json!({ "id": sid }));
+    assert_same_shape(
+        &x,
+        &with_nulls_of(&x, &spec("cancel_short")),
+        "cancel_short",
+    );
+    assert_eq!(x["status"], "draft");
+    assert_eq!(x["job"]["status"], "canceled");
+
+    // No file yet: nothing to show.
+    let e = invoke(&w, "reveal_short", json!({ "id": sid }), app_origin()).unwrap_err();
+    assert_eq!(e["code"], "FILE_MISSING");
+
+    let all = ok(&w, "list_shorts", json!({}));
+    assert_eq!(all["shorts"].as_array().unwrap().len(), 1);
+    assert!(
+        !all.to_string().contains(&*d.path().to_string_lossy()),
+        "no paths: {all}"
+    );
+    let gone = ok(&w, "delete_short", json!({ "id": sid }));
+    assert_same_shape(&gone, &spec("delete_short"), "delete_short");
+    assert_eq!(gone["shorts"], json!([]));
+    let e = invoke(&w, "render_short", json!({ "id": sid }), app_origin()).unwrap_err();
+    assert_eq!(e["code"], "FILE_MISSING");
 }
