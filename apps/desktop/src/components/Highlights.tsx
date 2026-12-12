@@ -256,6 +256,18 @@ export function ItemHighlights({ client, itemId, onOpenShorts, onPlayAt }: { cli
     return () => clearInterval(id);
   }, [none, client, itemId]);
 
+  // The API set in Settings while the details are open shows up here too.
+  useEffect(() => {
+    if (hasApi !== false) return;
+    const id = setInterval(() => {
+      client.getHighlightApi().then(
+        (s) => s.api !== null && setHasApi(true),
+        () => undefined,
+      );
+    }, 2000);
+    return () => clearInterval(id);
+  }, [hasApi, client]);
+
   const running = openJob(view);
   useEffect(() => {
     if (!running) return;

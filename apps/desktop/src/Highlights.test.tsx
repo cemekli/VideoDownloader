@@ -71,6 +71,10 @@ describe("Highlights in a video's details (F9.4)", () => {
     render(<ItemHighlights client={client} itemId={LOCAL} />);
     expect(await screen.findByTestId("highlights-no-api")).toHaveTextContent("Settings → Shorts AI");
     expect(screen.queryByTestId("highlights-ask")).toBeNull();
+    // Set in Settings while the details stay open: the section turns on.
+    await client.setHighlightApi("http://localhost:11434/v1", "qwen3.5:9b", null, false, false);
+    expect(await screen.findByTestId("highlights-ask", {}, { timeout: 5_000 })).toBeEnabled();
+    expect(screen.queryByTestId("highlights-no-api")).toBeNull();
   }, 15_000);
 
   it("suggests, makes a draft of an accepted moment and doesn't suggest decided ranges again", async () => {
