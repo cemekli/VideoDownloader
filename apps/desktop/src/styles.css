@@ -422,3 +422,16 @@ button.moment-button:hover, button.moment-button:focus-visible { background: var
 .review-items { list-style: none; margin: var(--s1) 0 0; padding: 0 0 0 var(--s3); }
 .review-items li { display: flex; align-items: center; gap: var(--s1); }
 .review-title { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40em; }
+/* Shorts (F9.2) */
+.short-editor { display: flex; flex-direction: column; gap: var(--s3); }
+.short-editor-video { max-height: 50vh; }
+.short-range { display: flex; flex-direction: column; gap: var(--s2); align-items: flex-start; }
+.short-range p { margin: 0; }
+.short-range-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.short-range-label { min-width: 3.5em; color: var(--muted); }
+.short-time { font-variant-numeric: tabular-nums; min-width: 5.5em; text-align: center; }
+.short-form { display: grid; gap: var(--s3); }
+.short-form textarea, .short-form select { padding: var(--s2) var(--s3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: inherit; font: inherit; }
+.short-position { display: flex; align-items: center; gap: var(--s2); }
+.short-position input { flex: 1; }
+.short-player-video { max-height: 70vh; }

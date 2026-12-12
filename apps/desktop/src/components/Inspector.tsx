@@ -43,6 +43,8 @@ export interface InspectorActions {
   removeFromCollection(id: string, collectionId: string): void;
   /** Opens the player (F2.4). */
   play?(id: string): void;
+  /** Opens the short editor on this video (F9.2). */
+  makeShort?(id: string, title: string): void;
   /** Opens the source page in the browser (PLAY-03). */
   openSource?(id: string): void;
   /** Opens the Download dialog (F3.8). */
@@ -213,6 +215,11 @@ function Details({
           {actions.play && detail.assets.length > 0 && (
             <button type="button" className="button button-primary" onClick={() => actions.play!(item.id)} data-testid="inspector-play">
               ▶ {t("player.play")}
+            </button>
+          )}
+          {actions.makeShort && detail.assets.some((a) => a.videoCodec !== null) && (
+            <button type="button" className="button" onClick={() => actions.makeShort!(item.id, item.title)} data-testid="inspector-make-short">
+              ✂ {t("shorts.make_short")}
             </button>
           )}
           {actions.download && detail.canonicalUrl && detail.assets.length === 0 && !(downloadJob && downloadJob.status !== "failed" && downloadJob.status !== "canceled") && (

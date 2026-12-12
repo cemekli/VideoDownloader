@@ -645,7 +645,7 @@ export interface ToolStatus {
   checkedAt: number | null;
 }
 
-export type JobKind = "download" | "metadata" | "storage_move" | "model_download" | "fetch_captions" | "transcription" | "embedding" | "reindex" | "ocr";
+export type JobKind = "download" | "metadata" | "storage_move" | "model_download" | "fetch_captions" | "transcription" | "embedding" | "reindex" | "ocr" | "render_short" | "suggest_highlights";
 export type JobStatus = "queued" | "blocked" | "running" | "retry_wait" | "pausing" | "paused" | "canceling" | "canceled" | "succeeded" | "failed";
 
 export interface JobDto {
@@ -1224,4 +1224,76 @@ export interface SuggestClient {
   decideAiProposals(ids: string[], accept: boolean, name: string | null): Promise<DecideManyResult>;
 }
 
-export type BackendClient = LibraryClient & StatusClient & DataClient & DownloadClient & SessionClient & ModelClient & TranscriptClient & SuggestClient;
+/** How a clip fills the 9:16 frame (SHO-03, ADR-0040). */
+export type ShortFraming = "original" | "center" | "blur" | "manual";
+export type ShortStatus = "draft" | "queued" | "rendering" | "ready" | "failed" | "stale";
+
+/** One clip on the Shorts screen (F9.2). */
+export interface ShortDto {
+  id: string;
+  title: string;
+  description: string | null;
+  sourceItemId: string | null;
+  /** The source's title now; null when the source was deleted (SHO-07). */
+  sourceTitle: string | null;
+  startMs: number;
+  endMs: number;
+  framing: ShortFraming;
+  /** Manual crop: 0 = left edge … 1000 = right edge. */
+  position: number | null;
+  origin: "manual" | "ai_accepted";
+  status: ShortStatus;
+  errorCode: string | null;
+  sizeBytes: number | null;
+  /** Media protocol URL of the made file, when it is there to play. */
+  url: string | null;
+  createdAt: number;
+  updatedAt: number;
+  renderedAt: number | null;
+  /** The open or last render. */
+  job: JobDto | null;
+}
+
+export interface ShortsDto {
+  shorts: ShortDto[];
+}
+
+export interface NewShortArgs {
+  itemId: string;
+  assetId: string;
+  startMs: number;
+  endMs: number;
+  title: string;
+  framing: ShortFraming;
+  position: number | null;
+}
+
+export interface ShortEditArgs {
+  id: string;
+  startMs: number;
+  endMs: number;
+  title: string;
+  /** "" clears it. */
+  description: string | null;
+  framing: ShortFraming;
+  position: number | null;
+}
+
+/** Shortest and longest clip (SHO-02). */
+export const SHORT_MIN_MS = 5_000;
+export const SHORT_MAX_MS = 180_000;
+
+/** Short clips cut from library videos (F9.2, SHO-01…04, 07, 09). */
+export interface ShortClient {
+  listShorts(): Promise<ShortsDto>;
+  createShort(short: NewShortArgs): Promise<ShortDto>;
+  updateShort(short: ShortEditArgs): Promise<ShortDto>;
+  /** Queues the file to be made (again). */
+  renderShort(id: string): Promise<ShortDto>;
+  cancelShort(id: string): Promise<ShortDto>;
+  /** Deletes the clip and its file; the source video stays. */
+  deleteShort(id: string): Promise<ShortsDto>;
+  revealShort(id: string): Promise<void>;
+}
+
+export type BackendClient = LibraryClient & StatusClient & DataClient & DownloadClient & SessionClient & ModelClient & TranscriptClient & SuggestClient & ShortClient;

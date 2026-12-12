@@ -21,6 +21,7 @@ pub mod player_commands;
 pub mod screen_text_commands;
 mod search_index_commands;
 mod session_commands;
+pub mod shorts_commands;
 mod suggest_commands;
 pub mod thumb_protocol;
 pub mod transcript_commands;
@@ -145,6 +146,13 @@ pub fn register<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             screen_text_commands::get_item_screen_text,
             screen_text_commands::read_screen_text,
             screen_text_commands::cancel_screen_text,
+            shorts_commands::list_shorts,
+            shorts_commands::create_short,
+            shorts_commands::update_short,
+            shorts_commands::render_short,
+            shorts_commands::cancel_short,
+            shorts_commands::delete_short,
+            shorts_commands::reveal_short,
             transcript_commands::list_transcripts,
             transcript_commands::get_transcript,
             transcript_commands::fetch_captions,

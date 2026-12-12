@@ -178,6 +178,30 @@ describe("Tauri client: session commands", () => {
   });
 });
 
+// Short clip commands (F9.2): ids and the clip's fields, never a path.
+const SHORT_CALLS: Array<[string, (c: ReturnType<typeof createTauriClient>, a: Record<string, unknown>) => Promise<unknown>]> = [
+  ["list_shorts", (c) => c.listShorts()],
+  ["create_short", (c, a) => c.createShort(a.short as never)],
+  ["update_short", (c, a) => c.updateShort(a.short as never)],
+  ["render_short", (c, a) => c.renderShort(a.id as string)],
+  ["cancel_short", (c, a) => c.cancelShort(a.id as string)],
+  ["delete_short", (c, a) => c.deleteShort(a.id as string)],
+  ["reveal_short", (c, a) => c.revealShort(a.id as string)],
+];
+
+describe("Tauri client: short commands", () => {
+  it.each(SHORT_CALLS)("%s sends the contract arguments", async (cmd, callIt) => {
+    const spec = (contract.commands as Record<string, { args: Record<string, unknown>; response: unknown }>)[cmd]!;
+    const calls: Array<[string, unknown]> = [];
+    mockIPC((name, args) => {
+      calls.push([name, args]);
+      return spec.response;
+    });
+    await expect(callIt(createTauriClient(), spec.args)).resolves.toEqual(spec.response);
+    expect(calls).toEqual([[cmd, spec.args]]);
+  });
+});
+
 describe("fixture client", () => {
   it("answers the session commands with the contract shapes", async () => {
     const c = createFixtureClient();
