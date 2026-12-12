@@ -123,6 +123,7 @@
     "allow-reveal-short",
     "allow-get-highlight-api",
     "allow-set-highlight-api",
+    "allow-list-chat-models",
     "allow-clear-highlight-api",
     "allow-list-highlights",
     "allow-suggest-highlights",
