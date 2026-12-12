@@ -3518,6 +3518,20 @@
         "pending": 3
       }
     },
+    "list_chat_models": {
+      "args": {
+        "url": "https://openrouter.ai/api/v1",
+        "key": null
+      },
+      "response": [
+        {
+          "id": "google/gemini-2.5-flash",
+          "name": "Google: Gemini 2.5 Flash",
+          "contextLength": 1048576,
+          "structured": true
+        }
+      ]
+    },
     "clear_highlight_api": {
       "args": {},
       "response": {

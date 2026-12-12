@@ -778,6 +778,110 @@ fn end<S: Store>(w: &Work<'_, S>, code: ErrorCode) {
     }
 }
 
+/// One model the API offers, for the model picker.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    /// A display name, when the API gives one (OpenRouter does).
+    pub name: Option<String>,
+    /// Context length in tokens, when given.
+    pub context_length: Option<i64>,
+    /// Whether the model takes a JSON schema (`response_format` or
+    /// `structured_outputs` in OpenRouter's `supported_parameters`); `None`
+    /// when the API does not say.
+    pub structured: Option<bool>,
+}
+
+/// Most models listed.
+const MODELS_MAX: usize = 3000;
+
+/// Reads `GET {base}/models` (OpenAI-compatible: OpenRouter, Ollama, LM
+/// Studio). Only the key goes there, no library text, so no agreement is
+/// asked; Offline Mode still blocks a host other than this PC.
+pub fn list_models(
+    url: &str,
+    key: Option<&str>,
+    offline: bool,
+) -> Result<Vec<ModelInfo>, EmbedError> {
+    let base = embed::checked_base(url, true, offline)?;
+    let mut req = embed::agent().get(&format!("{base}/models"));
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+    }
+    let body = match req.call() {
+        Ok(r) => {
+            let mut buf = Vec::new();
+            use std::io::Read;
+            r.into_reader()
+                .take(32 << 20)
+                .read_to_end(&mut buf)
+                .map_err(|e| {
+                    EmbedError::Failed(ErrorCode::NetworkUnavailable, e.kind().to_string())
+                })?;
+            buf
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(EmbedError::Failed(
+                match code {
+                    401 | 403 => ErrorCode::AccessDenied,
+                    404 => ErrorCode::ModelMissing,
+                    429 => ErrorCode::RateLimited,
+                    _ => ErrorCode::ExtractorFailed,
+                },
+                format!("HTTP {code}"),
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => {
+            return Err(EmbedError::Failed(
+                ErrorCode::NetworkUnavailable,
+                t.kind().to_string(),
+            ))
+        }
+    };
+    parse_models(&body).map_err(|m| EmbedError::Failed(ErrorCode::ExtractorFailed, m))
+}
+
+/// The models in a `/models` answer, sorted by name.
+pub fn parse_models(body: &[u8]) -> Result<Vec<ModelInfo>, String> {
+    let v: serde_json::Value = serde_json::from_slice(body).map_err(|_| "not a model list")?;
+    let items = v["data"]
+        .as_array()
+        .or_else(|| v["models"].as_array())
+        .ok_or("not a model list")?;
+    let mut out: Vec<ModelInfo> = items
+        .iter()
+        .filter_map(|m| {
+            let id = m["id"].as_str().or_else(|| m["name"].as_str())?.trim();
+            if id.is_empty() || id.len() > 200 {
+                return None;
+            }
+            let structured = m["supported_parameters"].as_array().map(|p| {
+                p.iter()
+                    .any(|x| matches!(x.as_str(), Some("response_format" | "structured_outputs")))
+            });
+            Some(ModelInfo {
+                id: id.to_owned(),
+                name: m["name"].as_str().filter(|n| *n != id).map(|n| cut(n, 200)),
+                context_length: m["context_length"].as_i64(),
+                structured,
+            })
+        })
+        .take(MODELS_MAX)
+        .collect();
+    out.sort_by(|a, b| {
+        let k = |m: &ModelInfo| {
+            m.name
+                .clone()
+                .unwrap_or_else(|| m.id.clone())
+                .to_lowercase()
+        };
+        k(a).cmp(&k(b))
+    });
+    out.dedup_by(|a, b| a.id == b.id);
+    Ok(out)
+}
+
 /// Asks the API one small question ("Check" in the settings): the answer
 /// must be a candidate list, so the model can follow the schema.
 pub fn check_api(api: &ChatApi, private_routing: bool) -> Result<(), EmbedError> {
@@ -824,6 +928,33 @@ mod tests {
                 text: format!("line {i} with a few words of text"),
             })
             .collect()
+    }
+
+    #[test]
+    fn model_lists_are_read_from_openrouter_and_ollama() {
+        let or = br#"{"data":[
+            {"id":"z-ai/glm","name":"Z.ai: GLM","context_length":128000,"supported_parameters":["tools","response_format"]},
+            {"id":"a/plain","name":"A: Plain","context_length":8192,"supported_parameters":["temperature"]},
+            {"id":"","name":"empty"}]}"#;
+        let l = parse_models(or).unwrap();
+        assert_eq!(
+            l.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["a/plain", "z-ai/glm"]
+        );
+        assert_eq!(l[1].structured, Some(true));
+        assert_eq!(l[0].structured, Some(false));
+        assert_eq!(l[1].context_length, Some(128000));
+        let ollama = br#"{"object":"list","data":[{"id":"qwen3.5:9b","object":"model"},{"id":"bge-m3","object":"model"}]}"#;
+        let l = parse_models(ollama).unwrap();
+        assert_eq!(l[0].id, "bge-m3");
+        assert_eq!(l[0].structured, None);
+        assert!(parse_models(b"<html>").is_err());
+        assert_eq!(
+            embed::error_code(
+                &list_models("https://openrouter.example.com/api/v1", None, true).unwrap_err()
+            ),
+            ErrorCode::OfflineMode
+        );
     }
 
     #[test]

@@ -55,6 +55,45 @@ describe("Shorts AI setting (F9.4)", () => {
     expect((await client.getTagSuggest()).api).toBeNull();
     expect(JSON.stringify(s)).not.toContain("sk-or-test");
   });
+
+  it("offers the API's own model list and still takes any name", async () => {
+    const user = userEvent.setup();
+    const client = createFixtureClient();
+    const ask = vi.spyOn(client, "listChatModels");
+    render(<HighlightApiBlock client={client} notify={vi.fn()} />);
+    const block = await screen.findByTestId("highlight-api");
+    // Read once when the form opens, from the address shown.
+    expect(await within(block).findByTestId("highlight-models-status")).toHaveTextContent("3 models from this API");
+    expect(ask).toHaveBeenCalledWith("https://openrouter.ai/api/v1", null);
+    const model = within(block).getByTestId("highlight-api-model");
+    expect(model).toHaveAttribute("list", "highlight-models");
+    const options = [...block.querySelectorAll("#highlight-models option")];
+    expect(options.map((o) => o.getAttribute("value"))).toEqual(["acme/tiny-chat", "deepseek/deepseek-v4.1-flash", "google/gemini-2.5-flash"]);
+    expect(options[2]).toHaveTextContent("Google: Gemini 2.5 Flash · 1,049k context");
+    expect(options[0]).toHaveTextContent("no JSON schema");
+
+    // A model that doesn't say it follows a schema gets a word of warning.
+    await user.type(model, "acme/tiny-chat");
+    expect(within(block).getByTestId("highlight-model-unstructured")).toBeInTheDocument();
+    await user.clear(model);
+    await user.type(model, "deepseek/deepseek-v4.1-flash");
+    expect(within(block).queryByTestId("highlight-model-unstructured")).toBeNull();
+
+    // A wrong key or an address that can't be read: the name can still be typed.
+    await user.type(within(block).getByTestId("highlight-api-key"), "wrong");
+    await user.click(within(block).getByTestId("highlight-models-load"));
+    expect(await within(block).findByTestId("highlight-models-status")).toHaveTextContent("Couldn't read the model list");
+    expect(ask).toHaveBeenLastCalledWith("https://openrouter.ai/api/v1", "wrong");
+    expect(model).not.toHaveAttribute("list");
+    const url = within(block).getByTestId("highlight-api-url");
+    await user.clear(within(block).getByTestId("highlight-api-key"));
+    await user.clear(url);
+    await user.type(url, "http://localhost:11434/v1");
+    await user.tab();
+    await waitFor(() => expect(ask).toHaveBeenLastCalledWith("http://localhost:11434/v1", null));
+    expect(await within(block).findByTestId("highlight-models-status")).toHaveTextContent("3 models");
+    expect(model).toHaveValue("deepseek/deepseek-v4.1-flash");
+  });
 });
 
 describe("Highlights in a video's details (F9.4)", () => {
