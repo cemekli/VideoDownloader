@@ -6,7 +6,7 @@ import contract from "@fixtures/ipc-contract.json";
 import { IpcError } from "./errors";
 import { fixtureAssetId, type FixtureRecord } from "./fixture";
 import { FIXTURE_MEDIA_PATH } from "./fixtureData";
-import { SHORT_MAX_MS, SHORT_MIN_MS, type JobDto, type NewShortArgs, type ShortClient, type ShortDto, type ShortEditArgs, type ShortFraming } from "./types";
+import { SHORT_MAX_MS, SHORT_MIN_MS, type JobDto, type NewShortArgs, type ShortClient, type ShortDto, type ShortEditArgs, type ShortFraming, type ShortCaptions, type CaptionOverrides } from "./types";
 
 const err = (code: string, key: string) =>
   new IpcError(code, `fixture: ${key}`, { code, messageKey: `error.${code.toLowerCase()}`, retryable: false, suggestedAction: null, diagnosticId: key, safeDetails: {} });
@@ -21,6 +21,8 @@ interface Clip {
   endMs: number;
   framing: ShortFraming;
   position: number | null;
+  captions: ShortCaptions | null;
+  overrides: CaptionOverrides;
   status: ShortDto["status"];
   renderedKey: string | null;
   sizeBytes: number | null;
@@ -30,7 +32,7 @@ interface Clip {
   job: JobDto | null;
 }
 
-const keyOf = (c: Clip) => `${c.startMs}-${c.endMs}-${c.framing}-${c.position ?? ""}`;
+const keyOf = (c: Clip) => JSON.stringify([c.startMs, c.endMs, c.framing, c.position, c.captions, c.captions ? c.overrides : null]);
 const busy = (c: Clip) => c.status === "queued" || c.status === "rendering";
 
 export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): ShortClient {
@@ -59,6 +61,8 @@ export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): Sho
       endMs: c.endMs,
       framing: c.framing,
       position: c.position,
+      captions: c.captions,
+      captionOverrides: c.overrides,
       origin: "manual" as const,
       status: c.status,
       errorCode: null,
@@ -120,6 +124,8 @@ export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): Sho
         endMs: a.endMs,
         framing: a.framing,
         position: position(a.framing, a.position),
+        captions: a.captions,
+        overrides: {},
         status: "draft",
         renderedKey: null,
         sizeBytes: null,
@@ -142,6 +148,11 @@ export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): Sho
       c.endMs = e.endMs;
       c.framing = e.framing;
       c.position = position(e.framing, e.position);
+      c.captions = e.captions;
+      if (e.captionOverrides !== null) {
+        if (Object.values(e.captionOverrides).some((v) => v.length > 500)) throw err("INPUT_REJECTED", "short-bad-title");
+        c.overrides = Object.fromEntries(Object.entries(e.captionOverrides).map(([k, v]) => [k, v.split(/\s+/).filter(Boolean).join(" ")]));
+      }
       c.updatedAt = now();
       c.status = settle(c);
       return dto(c);

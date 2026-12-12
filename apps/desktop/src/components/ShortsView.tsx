@@ -135,6 +135,7 @@ export function ShortsView({ client, notify }: { client: BackendClient; notify: 
                   <span data-testid="short-range">{t("shorts.range", { start: formatDuration(s.startMs), end: formatDuration(s.endMs), length: formatDuration(length) })}</span>
                   {" · "}
                   {t(`shorts.framing.${s.framing}`)}
+                  {s.captions && <span data-testid="short-has-captions">{` · ${t("shorts.captions.on")}`}</span>}
                   {s.sizeBytes !== null && ` · ${formatBytes(s.sizeBytes)}`}
                 </p>
                 {s.description && <p className="small">{s.description}</p>}

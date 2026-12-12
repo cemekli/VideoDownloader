@@ -1227,6 +1227,17 @@ export interface SuggestClient {
 /** How a clip fills the 9:16 frame (SHO-03, ADR-0040). */
 export type ShortFraming = "original" | "center" | "blur" | "manual";
 export type ShortStatus = "draft" | "queued" | "rendering" | "ready" | "failed" | "stale";
+/** Caption look (SHO-08): white with outline, white on a dark box, yellow with outline. */
+export type CaptionStyle = "bold" | "box" | "yellow";
+
+/** Burned-in captions from one transcript of the source (F9.3). */
+export interface ShortCaptions {
+  transcriptId: string;
+  style: CaptionStyle;
+}
+
+/** Corrected caption text by transcript segment id; "" hides the line. The transcript never changes. */
+export type CaptionOverrides = Record<string, string>;
 
 /** One clip on the Shorts screen (F9.2). */
 export interface ShortDto {
@@ -1241,6 +1252,8 @@ export interface ShortDto {
   framing: ShortFraming;
   /** Manual crop: 0 = left edge … 1000 = right edge. */
   position: number | null;
+  captions: ShortCaptions | null;
+  captionOverrides: CaptionOverrides;
   origin: "manual" | "ai_accepted";
   status: ShortStatus;
   errorCode: string | null;
@@ -1266,6 +1279,7 @@ export interface NewShortArgs {
   title: string;
   framing: ShortFraming;
   position: number | null;
+  captions: ShortCaptions | null;
 }
 
 export interface ShortEditArgs {
@@ -1273,10 +1287,13 @@ export interface ShortEditArgs {
   startMs: number;
   endMs: number;
   title: string;
-  /** "" clears it. */
+  /** "" clears it; null keeps it. */
   description: string | null;
   framing: ShortFraming;
   position: number | null;
+  captions: ShortCaptions | null;
+  /** Replaces all corrections; null keeps them. */
+  captionOverrides: CaptionOverrides | null;
 }
 
 /** Shortest and longest clip (SHO-02). */

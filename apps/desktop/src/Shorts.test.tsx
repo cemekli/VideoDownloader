@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import contract from "@fixtures/ipc-contract.json";
 import { ShortsView } from "./components/ShortsView";
@@ -32,7 +32,7 @@ describe("range rules", () => {
 describe("fixture shorts", () => {
   it("answers with the contract shapes and errors", async () => {
     const c = createFixtureClient();
-    const s = await c.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 1_000, endMs: 9_000, title: "  Kısa  ", framing: "manual", position: 2_000 });
+    const s = await c.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 1_000, endMs: 9_000, title: "  Kısa  ", framing: "manual", position: 2_000, captions: null });
     expect(keys(s)).toEqual(keys(contract.commands.create_short.response));
     expect(s.title).toBe("Kısa");
     expect(s.position).toBe(1000);
@@ -42,8 +42,8 @@ describe("fixture shorts", () => {
     expect(r.job?.kind).toBe("render_short");
     await expect(c.updateShort({ ...s, description: null })).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
     expect((await c.cancelShort(s.id)).status).toBe("draft");
-    await expect(c.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 13_000, title: "x", framing: "blur", position: null })).rejects.toMatchObject({ code: "INPUT_REJECTED" });
-    await expect(c.createShort({ itemId: BOOKMARK, assetId: fixtureAssetId(BOOKMARK), startMs: 0, endMs: 6_000, title: "x", framing: "blur", position: null })).rejects.toMatchObject({ code: "FILE_MISSING" });
+    await expect(c.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 13_000, title: "x", framing: "blur", position: null, captions: null })).rejects.toMatchObject({ code: "INPUT_REJECTED" });
+    await expect(c.createShort({ itemId: BOOKMARK, assetId: fixtureAssetId(BOOKMARK), startMs: 0, endMs: 6_000, title: "x", framing: "blur", position: null, captions: null })).rejects.toMatchObject({ code: "FILE_MISSING" });
     await expect(c.revealShort(s.id)).rejects.toMatchObject({ code: "FILE_MISSING" });
     expect((await c.deleteShort(s.id)).shorts).toEqual([]);
   });
@@ -60,7 +60,7 @@ describe("Shorts screen", () => {
     const user = userEvent.setup();
     const client = createFixtureClient();
     const notify = vi.fn();
-    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 2_000, endMs: 10_000, title: "Tatil", framing: "blur", position: null });
+    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 2_000, endMs: 10_000, title: "Tatil", framing: "blur", position: null, captions: null });
     render(<ShortsView client={client} notify={notify} />);
     const row = await screen.findByTestId("short-row");
     expect(row).toHaveAttribute("data-status", "draft");
@@ -82,7 +82,7 @@ describe("Shorts screen", () => {
   it("stops a clip being made", async () => {
     const user = userEvent.setup();
     const client = createFixtureClient();
-    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "Dur", framing: "center", position: null });
+    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "Dur", framing: "center", position: null, captions: null });
     await client.renderShort(s.id);
     render(<ShortsView client={client} notify={vi.fn()} />);
     const row = await screen.findByTestId("short-row");
@@ -95,10 +95,10 @@ describe("Shorts screen", () => {
   it("marks a changed clip as stale and keeps a clip whose source was removed (SHO-07)", async () => {
     const user = userEvent.setup();
     const client = createFixtureClient();
-    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "Eski", framing: "blur", position: null });
+    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "Eski", framing: "blur", position: null, captions: null });
     await client.renderShort(s.id);
     await waitFor(async () => expect((await client.listShorts()).shorts[0]!.status).toBe("ready"), { timeout: 5_000 });
-    await client.updateShort({ id: s.id, startMs: 1_000, endMs: 6_000, title: "Eski", description: "", framing: "blur", position: null });
+    await client.updateShort({ id: s.id, startMs: 1_000, endMs: 6_000, title: "Eski", description: "", framing: "blur", position: null, captions: null, captionOverrides: null });
     await client.removeItems([LOCAL]);
     render(<ShortsView client={client} notify={vi.fn()} />);
     const row = await screen.findByTestId("short-row");
@@ -149,7 +149,7 @@ describe("Short editor", () => {
   it("edits a saved clip's title and description", async () => {
     const user = userEvent.setup();
     const client = createFixtureClient();
-    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "İlk", framing: "blur", position: null });
+    const s = await client.createShort({ itemId: LOCAL, assetId: fixtureAssetId(LOCAL), startMs: 0, endMs: 6_000, title: "İlk", framing: "blur", position: null, captions: null });
     const onSaved = vi.fn();
     render(<ShortEditor client={client} target={{ kind: "edit", short: s }} onClose={vi.fn()} onSaved={onSaved} />);
     await user.type(await screen.findByTestId("short-description"), "Plaj");
@@ -161,5 +161,75 @@ describe("Short editor", () => {
     render(<ShortEditor client={createFixtureClient()} target={{ kind: "new", itemId: BOOKMARK, title: "Tarif" }} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByTestId("short-no-video")).toHaveTextContent("downloaded video");
     expect(screen.queryByTestId("short-save")).toBeNull();
+  });
+});
+
+describe("Short editor: transcript lines and captions (F9.3)", () => {
+  /** Holiday clip with a local Turkish transcript: 0–3.2, 3.2–6.1, 6.1–9.5 s. */
+  async function withTranscript() {
+    const client = createFixtureClient();
+    await client.transcribeLocally(LOCAL, "whisper-base", "tr");
+    await waitFor(async () => expect((await client.listTranscripts(LOCAL)).transcripts).toHaveLength(1), { timeout: 5_000 });
+    return client;
+  }
+
+  it("uses transcript lines for the range and snaps to them (SHO-04)", async () => {
+    const user = userEvent.setup();
+    const client = await withTranscript();
+    render(<ShortEditor client={client} target={{ kind: "new", itemId: LOCAL, title: "Holiday clip" }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const lines = await screen.findAllByTestId("short-line");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toHaveTextContent("Bugün sabah yürüyüşü yapıyoruz.");
+    await user.click(within(lines[1]!).getByTestId("short-line-start"));
+    await user.click(within(lines[2]!).getByTestId("short-line-end"));
+    expect(screen.getByTestId("short-start")).toHaveAttribute("data-ms", "3200");
+    expect(screen.getByTestId("short-end")).toHaveAttribute("data-ms", "9500");
+    expect(screen.getAllByTestId("short-line").filter((l) => l.dataset.inside)).toHaveLength(2);
+    // Off the lines by a little: "Snap to lines" puts it back on them.
+    await user.click(screen.getByTestId("short-start-later"));
+    await user.click(screen.getByTestId("short-end-earlier"));
+    await user.click(screen.getByTestId("short-snap"));
+    expect(screen.getByTestId("short-start")).toHaveAttribute("data-ms", "3200");
+    expect(screen.getByTestId("short-end")).toHaveAttribute("data-ms", "9500");
+  });
+
+  it("burns in captions with a corrected line; the transcript stays (SHO-08, AC-63)", async () => {
+    const user = userEvent.setup();
+    const client = await withTranscript();
+    const onSaved = vi.fn();
+    render(<ShortEditor client={client} target={{ kind: "new", itemId: LOCAL, title: "Holiday clip" }} onClose={vi.fn()} onSaved={onSaved} />);
+    await user.click(await screen.findByTestId("short-captions-on"));
+    await user.selectOptions(screen.getByTestId("short-captions-style"), "box");
+    const inputs = screen.getAllByTestId("short-caption-text");
+    expect(inputs).toHaveLength(3);
+    await user.clear(inputs[0]!);
+    await user.type(inputs[0]!, "Günaydın İzmir!");
+    expect(screen.getAllByTestId("short-caption-line")[0]).toHaveAttribute("data-changed", "true");
+    // Emptied: the line is hidden in the clip.
+    await user.clear(inputs[2]!);
+    // The first line shows over the video at 0 s, with the correction.
+    expect(screen.getByTestId("short-caption-preview")).toHaveTextContent("Günaydın İzmir!");
+    await user.click(screen.getByTestId("short-save"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const saved = onSaved.mock.calls[0]![0] as import("./ipc/types").ShortDto;
+    const tid = (await client.listTranscripts(LOCAL)).transcripts[0]!.id;
+    expect(saved.captions).toEqual({ transcriptId: tid, style: "box" });
+    expect(Object.values(saved.captionOverrides).sort()).toEqual(["", "Günaydın İzmir!"]);
+    expect((await client.getTranscript(tid)).segments[0]!.text).toBe("Günaydın, deniz kenarındayız.");
+
+    // Editing it again shows the same captions; undoing a change brings the line back.
+    cleanup();
+    render(<ShortEditor client={client} target={{ kind: "edit", short: saved }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByTestId("short-captions-style")).toHaveValue("box");
+    const again = screen.getAllByTestId("short-caption-text");
+    expect(again[0]).toHaveValue("Günaydın İzmir!");
+    await user.click(within(screen.getAllByTestId("short-caption-line")[0]!).getByTestId("short-caption-reset"));
+    expect(screen.getAllByTestId("short-caption-text")[0]).toHaveValue("Günaydın, deniz kenarındayız.");
+  });
+
+  it("says where captions come from when there is no transcript", async () => {
+    render(<ShortEditor client={createFixtureClient()} target={{ kind: "new", itemId: LOCAL, title: "Holiday clip" }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByTestId("short-no-transcript")).toHaveTextContent("Get one in the video's details");
+    expect(screen.queryByTestId("short-lines")).toBeNull();
   });
 });

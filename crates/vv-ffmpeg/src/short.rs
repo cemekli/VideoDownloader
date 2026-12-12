@@ -151,6 +151,10 @@ pub struct ShortRender {
     pub src_height: u32,
     pub framing: Framing,
     pub encoder: Encoder,
+    /// Burn in [`crate::ass::CAPTIONS_FILE`] with the font in
+    /// [`crate::ass::FONTS_DIR`]; ffmpeg must run in the folder that holds
+    /// them (F9.3, SHO-08).
+    pub captions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,7 +237,18 @@ fn crop_window(w: u32, h: u32) -> (u32, u32) {
 pub fn filter(r: &ShortRender) -> String {
     let (w, h) = (r.src_width.max(2), r.src_height.max(2));
     let (ow, oh) = output_size(r);
-    let tail = "setsar=1";
+    // Captions go on last, on the final picture, so their size is in
+    // output pixels (the ASS file's PlayRes is the output size).
+    let subs = format!(
+        "setsar=1,subtitles=filename={}:fontsdir={}",
+        crate::ass::CAPTIONS_FILE,
+        crate::ass::FONTS_DIR
+    );
+    let tail = if r.captions {
+        subs.as_str()
+    } else {
+        "setsar=1"
+    };
     match r.framing {
         Framing::Original => format!("[0:v:0]scale=w={ow}:h={oh},{tail}[v]"),
         Framing::Center | Framing::Manual { .. } => {

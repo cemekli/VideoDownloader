@@ -165,13 +165,18 @@ fn cancel_stops_the_process_and_nothing_looks_ready() {
     let job = lib.write(|c| download::enqueue(c, &item, PresetId::Best, now).unwrap().id);
     std::thread::scope(|s| {
         let h = s.spawn(|| lib.run());
-        // Wait until it really downloads, then cancel like the UI does.
-        for _ in 0..400 {
+        // Wait until it really downloads, then cancel like the UI does. A
+        // busy CI runner can take seconds to start the tool; cancelling
+        // before the first byte would leave no partial file to check.
+        let mut started = false;
+        for _ in 0..3_000 {
             if lib.job(&job).progress.bytes_done.unwrap_or(0) > 0 {
+                started = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!(started, "the fake download never reported a byte");
         let now = lib.clock.now_ms();
         let st = lib.write(|c| jobs::cancel(c, &job, CancelReason::User, now).unwrap());
         assert_eq!(st, JobStatus::Canceling);

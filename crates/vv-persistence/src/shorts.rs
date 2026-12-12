@@ -16,6 +16,7 @@
 use crate::migrations::checksum;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Bumped when the same setting would make a different file (filters,
 /// encoder flags); a `ready` clip of an older version shows as `stale`.
@@ -24,6 +25,13 @@ pub const MIN_MS: i64 = 5_000;
 pub const MAX_MS: i64 = 180_000;
 pub const MAX_TITLE: usize = 300;
 pub const MAX_DESCRIPTION: usize = 5_000;
+/// A corrected caption line (SHO-08); "" hides the line.
+pub const MAX_CAPTION_TEXT: usize = 500;
+pub const MAX_CAPTION_OVERRIDES: usize = 2_000;
+
+/// Corrected caption text by transcript segment id (`short_clip.caption_overrides`).
+/// The transcript itself never changes (SHO-08).
+pub type CaptionOverrides = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,6 +84,26 @@ pub enum Framing {
     Manual,
 }
 
+/// A caption look (SHO-08): one bundled font, a few fixed presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionStyle {
+    /// White, thick black outline.
+    Bold,
+    /// White on a dark box.
+    Box,
+    /// Yellow, black outline.
+    Yellow,
+}
+
+/// Burned-in captions from one transcript of the source (SHO-08).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionConfig {
+    pub transcript_id: String,
+    pub style: CaptionStyle,
+}
+
 /// The typed, versioned render setting (`short_clip.render_config`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +113,9 @@ pub struct RenderConfig {
     /// Crop window position for [`Framing::Manual`], 0–1000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u16>,
+    /// None: no captions. Absent in older rows, so their keys stay the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions: Option<CaptionConfig>,
 }
 
 impl Default for RenderConfig {
@@ -93,6 +124,7 @@ impl Default for RenderConfig {
             version: 1,
             framing: Framing::Blur,
             position: None,
+            captions: None,
         }
     }
 }
@@ -107,6 +139,7 @@ impl RenderConfig {
                 Framing::Manual => Some(self.position.unwrap_or(500).min(1000)),
                 _ => None,
             },
+            captions: self.captions.clone(),
         }
     }
 
@@ -145,6 +178,8 @@ pub struct ShortClip {
     pub origin: Origin,
     pub proposal_id: Option<String>,
     pub config: RenderConfig,
+    /// Only used while captions are on.
+    pub caption_overrides: CaptionOverrides,
     pub status: ShortStatus,
     pub error_code: Option<String>,
     pub output_storage_root_id: Option<String>,
@@ -164,6 +199,7 @@ impl ShortClip {
             self.start_ms,
             self.end_ms,
             &self.config,
+            &self.caption_overrides,
         )
     }
 
@@ -178,11 +214,23 @@ impl ShortClip {
     }
 }
 
-pub fn render_key(fingerprint: &str, start_ms: i64, end_ms: i64, config: &RenderConfig) -> String {
-    let text = format!(
+pub fn render_key(
+    fingerprint: &str,
+    start_ms: i64,
+    end_ms: i64,
+    config: &RenderConfig,
+    overrides: &CaptionOverrides,
+) -> String {
+    let mut text = format!(
         "{fingerprint}\n{start_ms}\n{end_ms}\n{}\nv{RENDER_VERSION}",
         config.json()
     );
+    // Corrections count only when captions are on; without them the key
+    // is what it was before captions existed.
+    if config.captions.is_some() && !overrides.is_empty() {
+        text.push('\n');
+        text.push_str(&serde_json::to_string(overrides).unwrap_or_default());
+    }
     checksum(&text).chars().take(32).collect()
 }
 
@@ -191,7 +239,7 @@ pub enum ShortError {
     NotFound,
     /// SHO-03: 5 s to 3 min, inside the video.
     BadRange,
-    /// Title empty or too long, description too long.
+    /// Title empty or too long, description too long, a caption line too long.
     BadText,
     /// A job is open for the clip; change it after it ends or is cancelled.
     Busy,
@@ -246,7 +294,24 @@ fn check_text(title: &str, description: Option<&str>) -> Result<String> {
     Ok(t.to_owned())
 }
 
-const COLUMNS: &str = "id, source_item_id, source_asset_id, source_fingerprint, start_ms, end_ms, title, description, origin, proposal_id, render_config, status, error_code, output_storage_root_id, output_ref, output_size_bytes, rendered_key, created_at, updated_at, rendered_at";
+/// Corrections as stored: trimmed, at most [`MAX_CAPTION_TEXT`] characters each.
+pub fn check_overrides(o: &CaptionOverrides) -> Result<CaptionOverrides> {
+    if o.len() > MAX_CAPTION_OVERRIDES {
+        return Err(ShortError::BadText);
+    }
+    o.iter()
+        .map(|(k, v)| {
+            let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
+            if k.is_empty() || k.len() > 64 || v.chars().count() > MAX_CAPTION_TEXT {
+                Err(ShortError::BadText)
+            } else {
+                Ok((k.clone(), v))
+            }
+        })
+        .collect()
+}
+
+const COLUMNS: &str = "id, source_item_id, source_asset_id, source_fingerprint, start_ms, end_ms, title, description, origin, proposal_id, render_config, status, error_code, output_storage_root_id, output_ref, output_size_bytes, rendered_key, created_at, updated_at, rendered_at, caption_overrides";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ShortClip> {
     let bad = |i: usize| {
@@ -275,6 +340,10 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ShortClip> {
         },
         proposal_id: r.get(9)?,
         config: serde_json::from_str(&config).map_err(|_| bad(10))?,
+        caption_overrides: match r.get::<_, Option<String>>(20)? {
+            Some(j) => serde_json::from_str(&j).map_err(|_| bad(20))?,
+            None => CaptionOverrides::new(),
+        },
         status: ShortStatus::parse(&status).ok_or_else(|| bad(11))?,
         error_code: r.get(12)?,
         output_storage_root_id: r.get(13)?,
@@ -292,7 +361,7 @@ pub fn create(c: &Connection, n: &NewShort<'_>, now: i64) -> Result<ShortClip> {
     let title = check_text(n.title, n.description)?;
     let id = crate::library::new_id();
     c.execute(
-        &format!("INSERT INTO short_clip ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'draft', NULL, NULL, NULL, NULL, NULL, ?12, ?12, NULL)"),
+        &format!("INSERT INTO short_clip ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'draft', NULL, NULL, NULL, NULL, NULL, ?12, ?12, NULL, NULL)"),
         params![
             id,
             n.source_item_id,
@@ -346,6 +415,8 @@ pub struct Edit<'a> {
     /// `Some(None)` clears it.
     pub description: Option<Option<&'a str>>,
     pub config: Option<RenderConfig>,
+    /// Replaces all corrections; an empty map clears them.
+    pub overrides: Option<CaptionOverrides>,
 }
 
 /// Changes a clip. A change to the range or the setting makes its file
@@ -376,12 +447,17 @@ pub fn edit(
     if let Some(cfg) = &e.config {
         s.config = cfg.normalized();
     }
+    if let Some(o) = &e.overrides {
+        s.caption_overrides = check_overrides(o)?;
+    }
+    let overrides = (!s.caption_overrides.is_empty())
+        .then(|| serde_json::to_string(&s.caption_overrides).unwrap_or_default());
     let status = s.settled();
     let error = (status == ShortStatus::Failed)
         .then(|| s.error_code.clone())
         .flatten();
     c.execute(
-        "UPDATE short_clip SET start_ms = ?2, end_ms = ?3, title = ?4, description = ?5, render_config = ?6, status = ?7, error_code = ?8, updated_at = ?9 WHERE id = ?1",
+        "UPDATE short_clip SET start_ms = ?2, end_ms = ?3, title = ?4, description = ?5, render_config = ?6, status = ?7, error_code = ?8, updated_at = ?9, caption_overrides = ?10 WHERE id = ?1",
         params![
             id,
             s.start_ms,
@@ -391,7 +467,8 @@ pub fn edit(
             s.config.json(),
             status.as_str(),
             error,
-            now
+            now,
+            overrides
         ],
     )?;
     get(c, id)?.ok_or(ShortError::NotFound)
