@@ -2,7 +2,7 @@
 
 | Belge bilgisi | Değer |
 |---|---|
-| Sürüm | 1.10 — Shorts: uzun videodan kısa video üretimi ve AI ile öne çıkan an önerisi, M7 (bkz. §7.8, §17.5, §31) |
+| Sürüm | 1.11 — Shorts: uzun videodan kısa video üretimi ve AI ile öne çıkan an önerisi, M7 (bkz. §7.8, §17.5, §31) |
 | Tarih | 12 Aralık 2026 |
 | Kaynak | [VIDEO_LIBRARY_MASTER_PROMPT.md](./VIDEO_LIBRARY_MASTER_PROMPT.md) |
 | İlk hedef | Windows 11 üzerinde çalışan, yerel öncelikli kişisel video kütüphanesi |
@@ -991,7 +991,7 @@ Shorts'un AI yolu (SHO-11), F7.3'teki OpenAI uyumlu `/v1/chat/completions` istem
 
 - **AI-D01:** Modele yalnızca metin gönderilir: zaman kodlu döküm segmentleri, başlık ve isteğe bağlı olarak OCR satırları. Video, ses, kare, dosya yolu, kullanıcı notları ve çerezler gönderilmez.
 - **AI-D02:** Harici (loopback olmayan) adres, ilk kullanımda gönderilecek veri kapsamını, adresi ve modeli gösteren açık izinle etkinleşir (AI-C07). Çevrimdışı Mod'da harici adres engellenir. Her çalıştırmada gönderilen karakter sayısı ve, sağlayıcı bildiriyorsa, token sayısı `HighlightRun`'da kaydedilir ve gösterilir.
-- **AI-D03:** Model, tipli bir JSON şemasıyla en fazla N (varsayılan 5) aday döner: `start_ms`, `end_ms`, `title`, `reason`, `quote`. Uygulama her adayı doğrular: aralık videonun içinde, süre SHO-03 sınırlarında, başlangıç ve bitiş gerçek segment sınırlarına oturtulmuş, `quote` aralıktaki döküm metninde gerçekten geçiyor. Doğrulanamayan aday gösterilmez (INV-10, AI-C05).
+- **AI-D03:** Model, tipli bir JSON şemasıyla en fazla N (varsayılan 5) aday döner: aralık (`start_ms`/`end_ms` ya da dökümdeki satır numaraları `first_line`/`last_line`; ADR-0043 satır numarasını seçti), `title`, `reason`, `quote`. Uygulama her adayı doğrular: aralık videonun içinde, süre SHO-03 sınırlarında, başlangıç ve bitiş gerçek segment sınırlarına oturtulmuş, `quote` aralıktaki döküm metninde gerçekten geçiyor. Doğrulanamayan aday gösterilmez (INV-10, AI-C05).
 - **AI-D04:** Döküm ve metadata içindeki talimatlar model talimatı sayılmaz (AI-C06); sistem istemi bunu açıkça söyler ve çıktı yalnızca şemaya uyan JSON olarak kabul edilir.
 - **AI-D05:** Bağlam sınırını aşan uzun dökümler örtüşmeli parçalara bölünür; parça adayları birleştirilip yinelenen/çakışan aralıklar elenir. Aynı `input_fingerprint` + model + istem sürümü tekrar sorulmaz (AI-B04).
 - **AI-D06:** Öneri, puan ya da "viral olur" iddiası taşımaz; sıra yalnızca modelin kendi sıralamasıdır ve öyle etiketlenir. Kalibre edilmemiş skor yüzde olarak gösterilmez.
@@ -1530,3 +1530,4 @@ SPEC değişikliklerinde kapsam, etkilenen gereksinim/kabul kriteri ve ADR bağ�
 | 1.8 | 9 Kasım 2026 | §6: Reddit eklendi (Cuma'nın isteği). Normalizasyon sürümü 4, migration 0011. Vimeo, Bluesky, Kick vb. şimdilik genel URL olarak kalır. |
 | 1.9 | 9 Kasım 2026 | §6 Reddit: yalnız `redd.it` gönderi kısa bağlantısıdır; alt alan adları (`v.`, `packaged-media.`, `preview.`) medyadır ve gönderi kimliği taşımaz. 13 karakterlik medya kimliği gönderi kimliği sayılmaz. Normalizasyon sürümü 5. |
 | 1.10 | 12 Aralık 2026 | Shorts (Cuma'nın isteği): M7 kilometre taşı (§3); §2.2'ye otomatik yayımlama kapsam dışı; §7.8 SHO-01…SHO-14; §9.3 Shorts ekranı; §11.8 `ShortClip`, `HighlightRun`, `HighlightCandidate`; §13.1 `suggest_highlights`, `render_short` işleri; §14.1 kodlama kuralı ve §14.2 `shorts/` dizini; §17.5 AI-D01…AI-D08 (OpenAI uyumlu API, ör. OpenRouter); AC-61…AC-68; §26.6 M7 çıkış kapısı; DEC-18…DEC-20; §29 yeni riskler. |
+| 1.11 | 12 Aralık 2026 | F9.4: AI-D03'te aralık satır numarasıyla da dönebilir (ADR-0043); Shorts AI ayarı etiket önerisinden ayrı (Cuma'nın kararı). |

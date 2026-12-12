@@ -248,6 +248,7 @@ fn chat(mut s: TcpStream, body: &[u8], sh: &Mutex<Shared>) {
     let out = serde_json::json!({
         "object": "chat.completion",
         "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
     });
     reply(&mut s, "200 OK", &out.to_string());
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-highlight-api"
+description = "Enables the get_highlight_api command without any pre-configured scope."
+commands.allow = ["get_highlight_api"]
+
+[[permission]]
+identifier = "deny-get-highlight-api"
+description = "Denies the get_highlight_api command without any pre-configured scope."
+commands.deny = ["get_highlight_api"]

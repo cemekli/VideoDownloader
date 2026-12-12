@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decide-highlight"
+description = "Enables the decide_highlight command without any pre-configured scope."
+commands.allow = ["decide_highlight"]
+
+[[permission]]
+identifier = "deny-decide-highlight"
+description = "Denies the decide_highlight command without any pre-configured scope."
+commands.deny = ["decide_highlight"]

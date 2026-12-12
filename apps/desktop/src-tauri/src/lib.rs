@@ -10,6 +10,7 @@ pub mod data_commands;
 pub mod diag;
 pub mod download_commands;
 pub mod engine;
+pub mod highlight_commands;
 pub mod instance;
 pub mod library;
 pub mod library_commands;
@@ -153,6 +154,12 @@ pub fn register<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             shorts_commands::cancel_short,
             shorts_commands::delete_short,
             shorts_commands::reveal_short,
+            highlight_commands::get_highlight_api,
+            highlight_commands::set_highlight_api,
+            highlight_commands::clear_highlight_api,
+            highlight_commands::list_highlights,
+            highlight_commands::suggest_highlights,
+            highlight_commands::decide_highlight,
             transcript_commands::list_transcripts,
             transcript_commands::get_transcript,
             transcript_commands::fetch_captions,

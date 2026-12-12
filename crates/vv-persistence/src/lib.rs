@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod classify;
+pub mod highlights;
 pub mod jobs;
 pub mod library;
 pub mod lock;

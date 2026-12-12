@@ -1313,4 +1313,79 @@ export interface ShortClient {
   revealShort(id: string): Promise<void>;
 }
 
-export type BackendClient = LibraryClient & StatusClient & DataClient & DownloadClient & SessionClient & ModelClient & TranscriptClient & SuggestClient & ShortClient;
+/** The chat API for Shorts highlight suggestions (F9.4, AI-D02). Its own setting, apart from tag suggestions; the key itself never comes back. */
+export interface HighlightApiDto {
+  url: string;
+  model: string;
+  hasKey: boolean;
+  /** This PC: text does not leave it, and it works offline. */
+  local: boolean;
+  /** OpenRouter is asked to use only providers that keep no data (AI-D07). */
+  privateRouting: boolean;
+  checkedAt: number;
+}
+
+export interface HighlightSettingsDto {
+  /** null until the user sets and checks one. */
+  api: HighlightApiDto | null;
+  /** Candidates waiting for a decision in the library. */
+  pending: number;
+}
+
+/** One suggested moment (AI-D03): only checked ones are shown. */
+export interface HighlightCandidateDto {
+  id: string;
+  startMs: number;
+  endMs: number;
+  title: string;
+  reason: string;
+  /** Words from the transcript inside the range. */
+  quote: string;
+  /** The model's own order, 1 first (AI-D06: not a score). */
+  rank: number;
+  state: "proposed" | "accepted";
+  /** The draft clip an accepted candidate became. */
+  shortId: string | null;
+}
+
+/** What the last run sent where and what came back (AI-D02). */
+export interface HighlightRunDto {
+  model: string;
+  url: string;
+  local: boolean;
+  errorCode: string | null;
+  sentChars: number;
+  requests: number;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  /** Answers the model gave / that passed the checks. */
+  proposed: number;
+  kept: number;
+  createdAt: number;
+}
+
+export interface ItemHighlightsDto {
+  candidates: HighlightCandidateDto[];
+  lastRun: HighlightRunDto | null;
+  /** The open or last suggestion job of the video. */
+  job: JobDto | null;
+  /** After suggestHighlights: queued, or current (the same question was answered; nothing sent). */
+  outcome: "queued" | "current" | null;
+  /** After accepting: the new draft clip. */
+  shortId: string | null;
+}
+
+/** AI highlight suggestions for Shorts (F9.4, SHO-11, AI-D01…D08). */
+export interface HighlightClient {
+  getHighlightApi(): Promise<HighlightSettingsDto>;
+  /** Checks the API with one short question, then saves it. key: null keeps the saved one, "" removes it. A host other than this PC needs allowRemote (URL_BLOCKED). */
+  setHighlightApi(url: string, model: string, key: string | null, allowRemote: boolean, privateRouting: boolean): Promise<HighlightSettingsDto>;
+  clearHighlightApi(): Promise<HighlightSettingsDto>;
+  listHighlights(itemId: string): Promise<ItemHighlightsDto>;
+  /** Queues a run on one transcript; force asks again even when the same question was answered. */
+  suggestHighlights(itemId: string, transcriptId: string, force: boolean): Promise<ItemHighlightsDto>;
+  /** Accept: a draft clip (not rendered). Reject: never suggested again. */
+  decideHighlight(id: string, accept: boolean): Promise<ItemHighlightsDto>;
+}
+
+export type BackendClient = LibraryClient & StatusClient & DataClient & DownloadClient & SessionClient & ModelClient & TranscriptClient & SuggestClient & ShortClient & HighlightClient;

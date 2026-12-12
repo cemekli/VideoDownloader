@@ -102,7 +102,19 @@ impl ChatApi {
         &self.model
     }
 
+    #[cfg(test)]
     fn body(&self, system: &str, user: &str, no_think: bool) -> String {
+        self.body_with(system, user, no_think, &tags_schema(), None)
+    }
+
+    fn body_with(
+        &self,
+        system: &str,
+        user: &str,
+        no_think: bool,
+        schema: &Schema,
+        provider: Option<&serde_json::Value>,
+    ) -> String {
         let mut v = serde_json::json!({
             "model": self.model,
             "messages": [
@@ -114,21 +126,17 @@ impl ChatApi {
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "tags",
+                    "name": schema.name,
                     "strict": true,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "tags": {"type": "array", "items": {"type": "string"}}
-                        },
-                        "required": ["tags"],
-                        "additionalProperties": false
-                    }
+                    "schema": schema.schema,
                 }
             }
         });
         if no_think {
             v["reasoning_effort"] = "none".into();
+        }
+        if let Some(p) = provider {
+            v["provider"] = p.clone();
         }
         v.to_string()
     }
@@ -138,33 +146,87 @@ impl ChatApi {
         &self,
         system: &str,
         user: &str,
-        mut should_stop: impl FnMut() -> bool,
+        should_stop: impl FnMut() -> bool,
     ) -> Result<String, EmbedError> {
+        self.ask(system, user, &tags_schema(), None, should_stop)
+            .map(|a| a.text)
+    }
+
+    /// Asks with the answer shaped by `schema`; `provider` goes into the
+    /// request as OpenRouter's routing preferences. The answer carries the
+    /// token counts when the API reports them.
+    pub fn ask(
+        &self,
+        system: &str,
+        user: &str,
+        schema: &Schema,
+        provider: Option<&serde_json::Value>,
+        mut should_stop: impl FnMut() -> bool,
+    ) -> Result<Answer, EmbedError> {
         let url = format!("{}/chat/completions", self.base);
         let key = self.key.as_deref();
         let buf = match post_json(
             &self.agent,
             &url,
             key,
-            self.body(system, user, true),
+            self.body_with(system, user, true, schema, provider),
             &mut should_stop,
         ) {
             Err(EmbedError::Failed(_, m)) if m == "HTTP 400" => post_json(
                 &self.agent,
                 &url,
                 key,
-                self.body(system, user, false),
+                self.body_with(system, user, false, schema, provider),
                 &mut should_stop,
             )?,
             r => r?,
         };
-        answer_text(&buf).map_err(|m| EmbedError::Failed(ErrorCode::ExtractorFailed, m))
+        answer(&buf).map_err(|m| EmbedError::Failed(ErrorCode::ExtractorFailed, m))
     }
+}
+
+/// The JSON schema an answer must follow.
+#[derive(Debug, Clone)]
+pub struct Schema {
+    pub name: &'static str,
+    pub schema: serde_json::Value,
+}
+
+fn tags_schema() -> Schema {
+    Schema {
+        name: "tags",
+        schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["tags"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// One answer: its text and, when the API says, the tokens it counted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    pub tokens_in: Option<i64>,
+    pub tokens_out: Option<i64>,
 }
 
 #[derive(Deserialize)]
 struct ChatOut {
     choices: Vec<Choice>,
+    #[serde(default)]
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    #[serde(default)]
+    prompt_tokens: Option<i64>,
+    #[serde(default)]
+    completion_tokens: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -180,7 +242,16 @@ struct Msg {
 
 /// The first choice's text from a `/chat/completions` answer.
 pub fn answer_text(body: &[u8]) -> Result<String, String> {
+    answer(body).map(|a| a.text)
+}
+
+/// The first choice's text and the reported token counts.
+pub fn answer(body: &[u8]) -> Result<Answer, String> {
     let out: ChatOut = serde_json::from_slice(body).map_err(|_| "not a chat answer")?;
+    let (tokens_in, tokens_out) = out
+        .usage
+        .as_ref()
+        .map_or((None, None), |u| (u.prompt_tokens, u.completion_tokens));
     let text = out
         .choices
         .into_iter()
@@ -191,12 +262,16 @@ pub fn answer_text(body: &[u8]) -> Result<String, String> {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    Ok(text.get(..end).unwrap_or_default().to_owned())
+    Ok(Answer {
+        text: text.get(..end).unwrap_or_default().to_owned(),
+        tokens_in,
+        tokens_out,
+    })
 }
 
-/// The tags in a model's answer: `{"tags": [...]}` (or a bare list),
-/// after dropping `<think>…</think>` and anything around the JSON.
-pub fn parse_tags(answer: &str) -> Result<Vec<String>, String> {
+/// The answer without a reasoning model's `<think>…</think>` text (an
+/// unclosed one hides the rest).
+pub fn without_thinking(answer: &str) -> String {
     let mut text = answer.to_owned();
     while let Some(start) = text.find("<think>") {
         match text.get(start..).and_then(|t| t.find("</think>")) {
@@ -204,7 +279,14 @@ pub fn parse_tags(answer: &str) -> Result<Vec<String>, String> {
             None => text.truncate(start),
         }
     }
-    let text = text.trim();
+    text.trim().to_owned()
+}
+
+/// The tags in a model's answer: `{"tags": [...]}` (or a bare list),
+/// after dropping `<think>…</think>` and anything around the JSON.
+pub fn parse_tags(answer: &str) -> Result<Vec<String>, String> {
+    let text = without_thinking(answer);
+    let text = text.as_str();
     let candidates = [('{', '}'), ('[', ']')];
     for (open, close) in candidates {
         let (Some(a), Some(b)) = (text.find(open), text.rfind(close)) else {

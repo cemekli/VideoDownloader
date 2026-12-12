@@ -67,6 +67,9 @@ import type {
   DecideManyResult,
   DecideResult,
   ShortClient,
+  HighlightClient,
+  HighlightSettingsDto,
+  ItemHighlightsDto,
   ShortDto,
   ShortsDto,
 } from "./types";
@@ -80,6 +83,7 @@ import { createFixtureModels, fixtureMachine } from "./fixtureModels";
 import { createFixtureTranscripts } from "./fixtureTranscripts";
 import { createFixtureSuggest } from "./fixtureSuggest";
 import { createFixtureShorts } from "./fixtureShorts";
+import { createFixtureHighlights } from "./fixtureHighlights";
 
 export { IpcError } from "./errors";
 
@@ -132,9 +136,11 @@ export function createFixtureClient(records?: FixtureRecord[], scenario: Fixture
   const models = createFixtureModels(scenario);
   const suggest = createFixtureSuggest(recs, library);
   const shorts = createFixtureShorts(recs);
+  const highlights = createFixtureHighlights(recs, transcripts, shorts);
   return {
     ...data,
     ...shorts,
+    ...highlights,
     ...downloads.client,
     ...downloads.sessions,
     ...models,
@@ -349,6 +355,16 @@ const shortCommands: ShortClient = {
   revealShort: (id) => call<void>("reveal_short", { id }),
 };
 
+/** Highlight suggestions for Shorts (F9.4). */
+const highlightCommands: HighlightClient = {
+  getHighlightApi: () => call<HighlightSettingsDto>("get_highlight_api"),
+  setHighlightApi: (url, model, key, allowRemote, privateRouting) => call<HighlightSettingsDto>("set_highlight_api", { url, model, key, allowRemote, privateRouting }),
+  clearHighlightApi: () => call<HighlightSettingsDto>("clear_highlight_api"),
+  listHighlights: (itemId) => call<ItemHighlightsDto>("list_highlights", { itemId }),
+  suggestHighlights: (itemId, transcriptId, force) => call<ItemHighlightsDto>("suggest_highlights", { itemId, transcriptId, force }),
+  decideHighlight: (id, accept) => call<ItemHighlightsDto>("decide_highlight", { id, accept }),
+};
+
 /** Real Tauri IPC client (STATE.md F0.3, F1.7). */
 export function createTauriClient(): BackendClient {
   return {
@@ -367,6 +383,7 @@ export function createTauriClient(): BackendClient {
     ...transcriptCommands,
     ...suggestCommands,
     ...shortCommands,
+    ...highlightCommands,
     async onImportStatus(cb) {
       try {
         return await listen<ImportStatus>(IMPORT_EVENT, (e) => cb(e.payload));

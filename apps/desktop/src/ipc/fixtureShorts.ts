@@ -30,12 +30,18 @@ interface Clip {
   updatedAt: number;
   renderedAt: number | null;
   job: JobDto | null;
+  origin: ShortDto["origin"];
 }
 
 const keyOf = (c: Clip) => JSON.stringify([c.startMs, c.endMs, c.framing, c.position, c.captions, c.captions ? c.overrides : null]);
 const busy = (c: Clip) => c.status === "queued" || c.status === "rendering";
 
-export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): ShortClient {
+/** Shorts plus the draft an accepted highlight makes (F9.4). */
+export type FixtureShorts = ShortClient & {
+  addAccepted(a: NewShortArgs, description: string): ShortDto;
+};
+
+export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): FixtureShorts {
   const clips: Clip[] = [];
   const sample = contract.commands.render_short.response.job as JobDto;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -63,7 +69,7 @@ export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): Sho
       position: c.position,
       captions: c.captions,
       captionOverrides: c.overrides,
-      origin: "manual" as const,
+      origin: c.origin,
       status: c.status,
       errorCode: null,
       sizeBytes: c.renderedKey ? c.sizeBytes : null,
@@ -107,35 +113,41 @@ export function createFixtureShorts(records: FixtureRecord[], stepMs = 250): Sho
 
   const list = async () => ({ shorts: [...clips].sort((a, b) => b.createdAt - a.createdAt).map(dto) });
 
+  const add = (a: NewShortArgs, origin: ShortDto["origin"], description: string | null) => {
+    const r = record(a.itemId);
+    if (!r || !r.fileName || r.localState !== "local_ready" || a.assetId !== fixtureAssetId(r.id)) throw err("FILE_MISSING", "short-no-video");
+    range(a.startMs, a.endMs, r.durationMs);
+    seq += 1;
+    const c: Clip = {
+      id: `00000000-0000-4000-8000-${String(0xf100 + seq).padStart(12, "0")}`,
+      title: text(a.title),
+      description,
+      itemId: r.id,
+      assetId: a.assetId,
+      startMs: a.startMs,
+      endMs: a.endMs,
+      framing: a.framing,
+      position: position(a.framing, a.position),
+      captions: a.captions,
+      overrides: {},
+      status: "draft",
+      renderedKey: null,
+      sizeBytes: null,
+      createdAt: now(),
+      updatedAt: clock,
+      renderedAt: null,
+      job: null,
+      origin,
+    };
+    clips.push(c);
+    return dto(c);
+  };
+
   return {
     listShorts: list,
+    addAccepted: (a, description) => add(a, "ai_accepted", description || null),
     async createShort(a: NewShortArgs) {
-      const r = record(a.itemId);
-      if (!r || !r.fileName || r.localState !== "local_ready" || a.assetId !== fixtureAssetId(r.id)) throw err("FILE_MISSING", "short-no-video");
-      range(a.startMs, a.endMs, r.durationMs);
-      seq += 1;
-      const c: Clip = {
-        id: `00000000-0000-4000-8000-${String(0xf100 + seq).padStart(12, "0")}`,
-        title: text(a.title),
-        description: null,
-        itemId: r.id,
-        assetId: a.assetId,
-        startMs: a.startMs,
-        endMs: a.endMs,
-        framing: a.framing,
-        position: position(a.framing, a.position),
-        captions: a.captions,
-        overrides: {},
-        status: "draft",
-        renderedKey: null,
-        sizeBytes: null,
-        createdAt: now(),
-        updatedAt: clock,
-        renderedAt: null,
-        job: null,
-      };
-      clips.push(c);
-      return dto(c);
+      return add(a, "manual", null);
     },
     async updateShort(e: ShortEditArgs) {
       const c = find(e.id);
