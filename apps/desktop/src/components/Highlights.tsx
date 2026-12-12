@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorCode } from "../ipc/errors";
-import type { HighlightCandidateDto, HighlightClient, HighlightSettingsDto, ItemHighlightsDto, TranscriptClient, TranscriptDto } from "../ipc/types";
+import type { ChatModelDto, HighlightCandidateDto, HighlightClient, HighlightSettingsDto, ItemHighlightsDto, TranscriptClient, TranscriptDto } from "../ipc/types";
 import { formatDuration } from "../format";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 import { ConfirmDialog } from "./Dialogs";
 import { suggestError } from "./TagSuggest";
 import { transcriptName } from "./ShortCaptions";
@@ -33,6 +33,11 @@ export function HighlightApiBlock({ client, notify }: { client: HighlightClient;
   const [privateRouting, setPrivateRouting] = useState(true);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [askRemote, setAskRemote] = useState<string | null>(null);
+  /** The API's own model list; null until loaded for `modelsFor`. */
+  const [models, setModels] = useState<ChatModelDto[] | null>(null);
+  const [modelsFor, setModelsFor] = useState<string | null>(null);
+  const [modelsBusy, setModelsBusy] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const fail = useCallback((e: unknown) => notify(suggestError(errorCode(e)), "error"), [notify]);
   useEffect(() => {
     client.getHighlightApi().then(setView, fail);
@@ -57,9 +62,35 @@ export function HighlightApiBlock({ client, notify }: { client: HighlightClient;
     }
   };
 
+  const keyArg = dropKey ? "" : keyText !== "" ? keyText : null;
+  const loadModels = useCallback(
+    async (address: string, key: string | null) => {
+      const target = address.trim();
+      if (!target) return;
+      setModelsBusy(true);
+      setModelsError(null);
+      setModelsFor(target);
+      try {
+        setModels(await client.listChatModels(target, key));
+      } catch (e) {
+        setModels(null);
+        setModelsError(suggestError(errorCode(e)));
+      } finally {
+        setModelsBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const showForm = !!view && (editing || !view.api);
+  // The list is read once when the form opens, and again when the address changes.
+  useEffect(() => {
+    if (showForm && modelsFor === null) void loadModels(url, null);
+  }, [showForm, modelsFor, url, loadModels]);
+
   if (!view) return null;
   const api = view.api;
-  const showForm = editing || !api;
+  const picked = models?.find((m) => m.id === model.trim());
   const startEdit = () => {
     setUrl(api?.url ?? DEFAULT_HIGHLIGHT_URL);
     setModel(api?.model ?? "");
@@ -67,6 +98,7 @@ export function HighlightApiBlock({ client, notify }: { client: HighlightClient;
     setKeyText("");
     setDropKey(false);
     setCheckError(null);
+    setModelsFor(null);
     setEditing(true);
   };
   return (
@@ -116,12 +148,55 @@ export function HighlightApiBlock({ client, notify }: { client: HighlightClient;
           <p className="muted small">{t("highlights.api_intro")}</p>
           <label className="field">
             <span>{t("search_index.api_url")}</span>
-            <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={DEFAULT_HIGHLIGHT_URL} spellCheck={false} data-testid="highlight-api-url" required />
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onBlur={() => {
+                if (url.trim() && url.trim() !== modelsFor) void loadModels(url, keyArg);
+              }}
+              placeholder={DEFAULT_HIGHLIGHT_URL}
+              spellCheck={false}
+              data-testid="highlight-api-url"
+              required
+            />
           </label>
           <label className="field">
             <span>{t("search_index.api_model")}</span>
-            <input type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder={t("highlights.model_placeholder")} spellCheck={false} data-testid="highlight-api-model" required />
+            <input
+              type="text"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder={models?.length ? t("highlights.models.pick") : t("highlights.model_placeholder")}
+              spellCheck={false}
+              autoComplete="off"
+              list={models?.length ? "highlight-models" : undefined}
+              data-testid="highlight-api-model"
+              required
+            />
           </label>
+          {models && models.length > 0 && (
+            <datalist id="highlight-models" data-testid="highlight-models">
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {modelLabel(m)}
+                </option>
+              ))}
+            </datalist>
+          )}
+          <div className="highlight-models-row">
+            <span className="muted small" role="status" data-testid="highlight-models-status">
+              {modelsBusy ? t("highlights.models.loading") : modelsError ? t("highlights.models.failed", { reason: modelsError }) : models ? tn("highlights.models.count", models.length) : ""}
+            </span>
+            <button type="button" className="link-button" disabled={modelsBusy || !url.trim()} onClick={() => void loadModels(url, keyArg)} data-testid="highlight-models-load">
+              {t("highlights.models.reload")}
+            </button>
+          </div>
+          {picked?.structured === false && (
+            <p className="warning small" data-testid="highlight-model-unstructured">
+              {t("highlights.models.unstructured")}
+            </p>
+          )}
           <label className="field">
             <span>{t("search_index.api_key")}</span>
             <input
@@ -183,6 +258,14 @@ export function HighlightApiBlock({ client, notify }: { client: HighlightClient;
       )}
     </div>
   );
+}
+
+/** "Google: Gemini 2.5 Flash · 1,048k context". */
+function modelLabel(m: ChatModelDto): string {
+  const parts = [m.name ?? m.id];
+  if (m.contextLength) parts.push(t("highlights.models.context", { k: Math.round(m.contextLength / 1000).toLocaleString() }));
+  if (m.structured === false) parts.push(t("highlights.models.no_schema"));
+  return parts.join(" · ");
 }
 
 /** "≈ 18,234 characters sent in 1 request · 5,120 + 312 tokens · 2 of 4 kept". */
@@ -255,6 +338,18 @@ export function ItemHighlights({ client, itemId, onOpenShorts, onPlayAt }: { cli
     }, 2000);
     return () => clearInterval(id);
   }, [none, client, itemId]);
+
+  // The API set in Settings while the details are open shows up here too.
+  useEffect(() => {
+    if (hasApi !== false) return;
+    const id = setInterval(() => {
+      client.getHighlightApi().then(
+        (s) => s.api !== null && setHasApi(true),
+        () => undefined,
+      );
+    }, 2000);
+    return () => clearInterval(id);
+  }, [hasApi, client]);
 
   const running = openJob(view);
   useEffect(() => {

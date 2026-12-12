@@ -156,6 +156,7 @@ pub fn register<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             shorts_commands::reveal_short,
             highlight_commands::get_highlight_api,
             highlight_commands::set_highlight_api,
+            highlight_commands::list_chat_models,
             highlight_commands::clear_highlight_api,
             highlight_commands::list_highlights,
             highlight_commands::suggest_highlights,

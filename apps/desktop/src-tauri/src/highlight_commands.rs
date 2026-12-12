@@ -283,6 +283,48 @@ pub async fn set_highlight_api<R: Runtime>(
     .await
 }
 
+/// The models `url` offers (`GET {url}/models`), for the model picker.
+/// `key`: `null` uses the saved key when `url` is the saved address, `""`
+/// sends none. Only the key goes out, no library text, so no agreement is
+/// asked; Offline Mode blocks a host other than this PC.
+#[tauri::command]
+pub async fn list_chat_models<R: Runtime>(
+    app: AppHandle<R>,
+    url: String,
+    key: Option<String>,
+) -> Result<Vec<engine::ModelInfo>, DomainError> {
+    blocking(app, move |st| {
+        let base = embed::normalize_url(&url).map_err(|e| match e {
+            UrlError::Invalid => DomainError::new(ErrorCode::InvalidUrl, "highlight-url-invalid"),
+            UrlError::Credentials => {
+                DomainError::new(ErrorCode::UrlHasCredentials, "highlight-url-credentials")
+            }
+        })?;
+        let (old, offline) = {
+            let c = st.get()?.reader()?;
+            (
+                engine::configured(&c),
+                settings::offline_mode(&c).unwrap_or(false),
+            )
+        };
+        let key_text = match key {
+            Some(k) => Some(k).filter(|k| !k.is_empty()),
+            None => match old.filter(|o| o.url == base).and_then(|o| o.key_ref) {
+                Some(r) => {
+                    let store = secrets(st)?;
+                    SecretRef::parse(&r)
+                        .and_then(|r| store.get(&r).ok())
+                        .map(|s| String::from_utf8_lossy(s.expose()).into_owned())
+                }
+                None => None,
+            },
+        };
+        // Network, with no library connection held.
+        engine::list_models(&base, key_text.as_deref(), offline).map_err(|e| api_error(&e))
+    })
+    .await
+}
+
 /// Forgets the Shorts chat API and its key. Candidates already made stay.
 #[tauri::command]
 pub async fn clear_highlight_api<R: Runtime>(

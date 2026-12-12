@@ -40,7 +40,7 @@ use vv_persistence::transcripts::{self, Status};
 use vv_secrets::SecretStore;
 
 /// Changes when the prompt or the checks do.
-pub const PROMPT_VERSION: &str = "1";
+pub const PROMPT_VERSION: &str = "2";
 /// Candidates kept per run (AI-D03's N).
 pub const MAX_CANDIDATES: usize = 5;
 /// Transcript characters per question to an API on this PC.
@@ -180,7 +180,46 @@ pub fn parts(lines: &[Line], max_chars: usize) -> Vec<Range<usize>> {
 }
 
 /// The system and user messages for one part.
-pub fn messages(title: &str, lines: &[Line], part: Range<usize>, total: usize) -> (String, String) {
+/// The English name of a transcript language code (`tr`, `en-US`), for
+/// the prompt; the code itself when it is not in the list.
+pub fn language_name(code: &str) -> String {
+    let base = code
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(code)
+        .to_ascii_lowercase();
+    let name = match base.as_str() {
+        "tr" => "Turkish",
+        "en" => "English",
+        "de" => "German",
+        "fr" => "French",
+        "es" => "Spanish",
+        "it" => "Italian",
+        "pt" => "Portuguese",
+        "nl" => "Dutch",
+        "ru" => "Russian",
+        "uk" => "Ukrainian",
+        "ar" => "Arabic",
+        "fa" => "Persian",
+        "az" => "Azerbaijani",
+        "ja" => "Japanese",
+        "ko" => "Korean",
+        "zh" => "Chinese",
+        "hi" => "Hindi",
+        "pl" => "Polish",
+        "el" => "Greek",
+        _ => return one_line(code).chars().take(20).collect(),
+    };
+    name.to_owned()
+}
+
+pub fn messages(
+    title: &str,
+    language: &str,
+    lines: &[Line],
+    part: Range<usize>,
+    total: usize,
+) -> (String, String) {
     let system = format!(
         "You pick the best moments of one long video to cut into short vertical clips. \
 You get the video's title and its transcript as numbered lines with start and end \
@@ -193,10 +232,16 @@ Answer only with JSON: {{\"candidates\": [{{\"first_line\": 12, \"last_line\": 1
 \"title\": \"...\", \"reason\": \"...\", \"quote\": \"...\"}}]}}. \
 first_line and last_line are line numbers from the transcript. title is a short clip \
 title (at most 8 words) and reason one sentence on why the moment works; write both in \
-the language of the transcript. quote is a few words copied exactly from those lines. \
+the transcript language named in the message, never in another language. quote is a few words copied exactly from those lines. \
 Best moment first. Answer with an empty list when no moment works."
     );
     let mut user = format!("Title: {}\n", cut(title, VIDEO_TITLE_MAX));
+    let lang = language_name(language);
+    if !lang.is_empty() && !language.eq_ignore_ascii_case("auto") {
+        user.push_str(&format!(
+            "Transcript language: {lang}. Write title and reason in {lang}.\n"
+        ));
+    }
     if part.start > 0 || part.end < total {
         user.push_str(&format!(
             "This is part of the transcript (lines {} to {} of {}).\n",
@@ -383,6 +428,8 @@ pub enum Requested {
 #[derive(Debug, Clone)]
 pub struct Input {
     pub title: String,
+    /// The transcript's language code (`tr`, `en`), as stored.
+    pub language: String,
     pub lines: Vec<Line>,
     pub duration_ms: Option<i64>,
 }
@@ -413,6 +460,7 @@ pub fn input(c: &Connection, item_id: &str, transcript_id: &str) -> Option<Input
     let duration_ms = crate::screen_text::video_asset(c, item_id).and_then(|a| a.duration_ms);
     Some(Input {
         title: item.display_title(),
+        language: t.origin.language.clone(),
         lines,
         duration_ms,
     })
@@ -438,6 +486,7 @@ pub fn fingerprint(cfg: &HighlightApi, input: &Input) -> String {
         cfg.model.trim(),
         routing,
         &input.title,
+        &input.language,
         &lines,
     ])
 }
@@ -569,7 +618,13 @@ fn suggest<S: Store>(w: &Work<'_, S>, item_id: &str, transcript_id: &str) {
             w.end_stopped(w.stopped().unwrap_or(crate::worker::Stop::Cancel));
             return;
         }
-        let (system, user) = messages(&input.title, &input.lines, part.clone(), input.lines.len());
+        let (system, user) = messages(
+            &input.title,
+            &input.language,
+            &input.lines,
+            part.clone(),
+            input.lines.len(),
+        );
         tally.sent_chars += (system.chars().count() + user.chars().count()) as i64;
         tally.requests += 1;
         let answer = match api.ask(&system, &user, &schema(), routing.as_ref(), || {
@@ -723,6 +778,110 @@ fn end<S: Store>(w: &Work<'_, S>, code: ErrorCode) {
     }
 }
 
+/// One model the API offers, for the model picker.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    /// A display name, when the API gives one (OpenRouter does).
+    pub name: Option<String>,
+    /// Context length in tokens, when given.
+    pub context_length: Option<i64>,
+    /// Whether the model takes a JSON schema (`response_format` or
+    /// `structured_outputs` in OpenRouter's `supported_parameters`); `None`
+    /// when the API does not say.
+    pub structured: Option<bool>,
+}
+
+/// Most models listed.
+const MODELS_MAX: usize = 3000;
+
+/// Reads `GET {base}/models` (OpenAI-compatible: OpenRouter, Ollama, LM
+/// Studio). Only the key goes there, no library text, so no agreement is
+/// asked; Offline Mode still blocks a host other than this PC.
+pub fn list_models(
+    url: &str,
+    key: Option<&str>,
+    offline: bool,
+) -> Result<Vec<ModelInfo>, EmbedError> {
+    let base = embed::checked_base(url, true, offline)?;
+    let mut req = embed::agent().get(&format!("{base}/models"));
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+    }
+    let body = match req.call() {
+        Ok(r) => {
+            let mut buf = Vec::new();
+            use std::io::Read;
+            r.into_reader()
+                .take(32 << 20)
+                .read_to_end(&mut buf)
+                .map_err(|e| {
+                    EmbedError::Failed(ErrorCode::NetworkUnavailable, e.kind().to_string())
+                })?;
+            buf
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            return Err(EmbedError::Failed(
+                match code {
+                    401 | 403 => ErrorCode::AccessDenied,
+                    404 => ErrorCode::ModelMissing,
+                    429 => ErrorCode::RateLimited,
+                    _ => ErrorCode::ExtractorFailed,
+                },
+                format!("HTTP {code}"),
+            ))
+        }
+        Err(ureq::Error::Transport(t)) => {
+            return Err(EmbedError::Failed(
+                ErrorCode::NetworkUnavailable,
+                t.kind().to_string(),
+            ))
+        }
+    };
+    parse_models(&body).map_err(|m| EmbedError::Failed(ErrorCode::ExtractorFailed, m))
+}
+
+/// The models in a `/models` answer, sorted by name.
+pub fn parse_models(body: &[u8]) -> Result<Vec<ModelInfo>, String> {
+    let v: serde_json::Value = serde_json::from_slice(body).map_err(|_| "not a model list")?;
+    let items = v["data"]
+        .as_array()
+        .or_else(|| v["models"].as_array())
+        .ok_or("not a model list")?;
+    let mut out: Vec<ModelInfo> = items
+        .iter()
+        .filter_map(|m| {
+            let id = m["id"].as_str().or_else(|| m["name"].as_str())?.trim();
+            if id.is_empty() || id.len() > 200 {
+                return None;
+            }
+            let structured = m["supported_parameters"].as_array().map(|p| {
+                p.iter()
+                    .any(|x| matches!(x.as_str(), Some("response_format" | "structured_outputs")))
+            });
+            Some(ModelInfo {
+                id: id.to_owned(),
+                name: m["name"].as_str().filter(|n| *n != id).map(|n| cut(n, 200)),
+                context_length: m["context_length"].as_i64(),
+                structured,
+            })
+        })
+        .take(MODELS_MAX)
+        .collect();
+    out.sort_by(|a, b| {
+        let k = |m: &ModelInfo| {
+            m.name
+                .clone()
+                .unwrap_or_else(|| m.id.clone())
+                .to_lowercase()
+        };
+        k(a).cmp(&k(b))
+    });
+    out.dedup_by(|a, b| a.id == b.id);
+    Ok(out)
+}
+
 /// Asks the API one small question ("Check" in the settings): the answer
 /// must be a candidate list, so the model can follow the schema.
 pub fn check_api(api: &ChatApi, private_routing: bool) -> Result<(), EmbedError> {
@@ -738,7 +897,13 @@ pub fn check_api(api: &ChatApi, private_routing: bool) -> Result<(), EmbedError>
             text: "Today we spend a day in Istanbul.".into(),
         },
     ];
-    let (system, user) = messages("İstanbul'da bir gün / A day in Istanbul", &lines, 0..2, 2);
+    let (system, user) = messages(
+        "İstanbul'da bir gün / A day in Istanbul",
+        "tr",
+        &lines,
+        0..2,
+        2,
+    );
     let a = api.ask(
         &system,
         &user,
@@ -763,6 +928,48 @@ mod tests {
                 text: format!("line {i} with a few words of text"),
             })
             .collect()
+    }
+
+    #[test]
+    fn model_lists_are_read_from_openrouter_and_ollama() {
+        let or = br#"{"data":[
+            {"id":"z-ai/glm","name":"Z.ai: GLM","context_length":128000,"supported_parameters":["tools","response_format"]},
+            {"id":"a/plain","name":"A: Plain","context_length":8192,"supported_parameters":["temperature"]},
+            {"id":"","name":"empty"}]}"#;
+        let l = parse_models(or).unwrap();
+        assert_eq!(
+            l.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["a/plain", "z-ai/glm"]
+        );
+        assert_eq!(l[1].structured, Some(true));
+        assert_eq!(l[0].structured, Some(false));
+        assert_eq!(l[1].context_length, Some(128000));
+        let ollama = br#"{"object":"list","data":[{"id":"qwen3.5:9b","object":"model"},{"id":"bge-m3","object":"model"}]}"#;
+        let l = parse_models(ollama).unwrap();
+        assert_eq!(l[0].id, "bge-m3");
+        assert_eq!(l[0].structured, None);
+        assert!(parse_models(b"<html>").is_err());
+        assert_eq!(
+            embed::error_code(
+                &list_models("https://openrouter.example.com/api/v1", None, true).unwrap_err()
+            ),
+            ErrorCode::OfflineMode
+        );
+    }
+
+    #[test]
+    fn the_prompt_names_the_transcript_language() {
+        assert_eq!(language_name("tr"), "Turkish");
+        assert_eq!(language_name("en-US"), "English");
+        assert_eq!(language_name("xx"), "xx");
+        let (system, user) = messages("V", "en", &lines(3), 0..3, 3);
+        assert!(system.contains("never in another language"));
+        assert!(
+            user.contains("Transcript language: English. Write title and reason in English."),
+            "{user}"
+        );
+        let (_, auto) = messages("V", "auto", &lines(3), 0..3, 3);
+        assert!(!auto.contains("Transcript language"));
     }
 
     #[test]

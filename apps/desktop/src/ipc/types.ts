@@ -1314,6 +1314,16 @@ export interface ShortClient {
 }
 
 /** The chat API for Shorts highlight suggestions (F9.4, AI-D02). Its own setting, apart from tag suggestions; the key itself never comes back. */
+/** One model a chat API offers (`GET {url}/models`), for the model picker. */
+export interface ChatModelDto {
+  id: string;
+  /** Display name, when the API gives one (OpenRouter does). */
+  name: string | null;
+  contextLength: number | null;
+  /** Takes a JSON schema answer format; null when the API does not say. */
+  structured: boolean | null;
+}
+
 export interface HighlightApiDto {
   url: string;
   model: string;
@@ -1381,6 +1391,8 @@ export interface HighlightClient {
   /** Checks the API with one short question, then saves it. key: null keeps the saved one, "" removes it. A host other than this PC needs allowRemote (URL_BLOCKED). */
   setHighlightApi(url: string, model: string, key: string | null, allowRemote: boolean, privateRouting: boolean): Promise<HighlightSettingsDto>;
   clearHighlightApi(): Promise<HighlightSettingsDto>;
+  /** The models the API offers. key: null uses the saved key for the saved address, "" sends none. Only the key goes out; Offline Mode blocks a remote host. */
+  listChatModels(url: string, key: string | null): Promise<ChatModelDto[]>;
   listHighlights(itemId: string): Promise<ItemHighlightsDto>;
   /** Queues a run on one transcript; force asks again even when the same question was answered. */
   suggestHighlights(itemId: string, transcriptId: string, force: boolean): Promise<ItemHighlightsDto>;

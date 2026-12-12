@@ -313,6 +313,7 @@ fn main_capability_grants_only_app_commands() {
         "allow-reveal-short",
         "allow-get-highlight-api",
         "allow-set-highlight-api",
+        "allow-list-chat-models",
         "allow-clear-highlight-api",
         "allow-list-highlights",
         "allow-suggest-highlights",
@@ -1848,10 +1849,14 @@ fn tiny_chat_api(key: Option<&'static str>) -> String {
             let mut r = BufReader::new(s.try_clone().unwrap());
             let (mut len, mut auth) = (0usize, String::new());
             let mut line = String::new();
+            let mut get = None;
             loop {
                 line.clear();
                 if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
                     break;
+                }
+                if get.is_none() {
+                    get = Some(line.starts_with("GET "));
                 }
                 let low = line.to_ascii_lowercase();
                 if let Some(v) = low.strip_prefix("content-length:") {
@@ -1869,6 +1874,14 @@ fn tiny_chat_api(key: Option<&'static str>) -> String {
             let _ = r.read_exact(&mut body);
             let (status, out) = match key {
                 Some(k) if auth != format!("Bearer {k}") => ("401 Unauthorized", "{}".to_owned()),
+                _ if get == Some(true) => (
+                    "200 OK",
+                    json!({"data": [
+                        {"id": "z-ai/glm-5", "name": "Z.ai: GLM 5", "context_length": 200000, "supported_parameters": ["response_format"]},
+                        {"id": "acme/tiny", "name": "Acme: Tiny", "context_length": 8000, "supported_parameters": ["tools"]}
+                    ]})
+                    .to_string(),
+                ),
                 _ => (
                     "200 OK",
                     json!({"choices": [{"message": {"content": "{\"tags\":[\"deniz\"]}"}}]})
@@ -2629,6 +2642,33 @@ fn highlight_commands_match_contract() {
     assert_eq!(s["api"]["hasKey"], false);
     // Tag suggestions keep their own setting.
     assert!(ok(&w, "get_tag_suggest", json!({}))["api"].is_null());
+
+    // The model picker reads the API's own list (only the key goes out).
+    let m = ok(&w, "list_chat_models", json!({ "url": url, "key": null }));
+    assert_same_shape(
+        &m[1],
+        &with_nulls_of(&m[1], &spec("list_chat_models")[0]),
+        "list_chat_models",
+    );
+    assert_eq!(m[0]["id"], "acme/tiny");
+    assert_eq!(m[0]["structured"], false);
+    assert_eq!(m[1]["id"], "z-ai/glm-5");
+    assert_eq!(m[1]["contextLength"], 200000);
+    let locked = tiny_chat_api(Some("sk-models"));
+    let e = invoke(
+        &w,
+        "list_chat_models",
+        json!({ "url": locked, "key": null }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "ACCESS_DENIED");
+    let m = ok(
+        &w,
+        "list_chat_models",
+        json!({ "url": locked, "key": "sk-models" }),
+    );
+    assert_eq!(m.as_array().unwrap().len(), 2);
 
     let l = ok(&w, "list_highlights", json!({ "itemId": id }));
     assert_same_shape(

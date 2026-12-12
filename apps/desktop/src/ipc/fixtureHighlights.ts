@@ -9,7 +9,7 @@ import contract from "@fixtures/ipc-contract.json";
 import { IpcError } from "./errors";
 import { fixtureAssetId, type FixtureRecord } from "./fixture";
 import type { FixtureShorts } from "./fixtureShorts";
-import type { HighlightApiDto, HighlightCandidateDto, HighlightClient, HighlightRunDto, ItemHighlightsDto, JobDto, TranscriptClient, TranscriptSegmentDto } from "./types";
+import type { ChatModelDto, HighlightApiDto, HighlightCandidateDto, HighlightClient, HighlightRunDto, ItemHighlightsDto, JobDto, TranscriptClient, TranscriptSegmentDto } from "./types";
 
 const err = (code: string, key: string) =>
   new IpcError(code, `fixture: ${key}`, { code, messageKey: `error.${code.toLowerCase()}`, retryable: false, suggestedAction: null, diagnosticId: key, safeDetails: {} });
@@ -44,6 +44,13 @@ export function fixtureMoments(segs: TranscriptSegmentDto[]): { startMs: number;
   }
   return out;
 }
+
+/** What the fixture's `/models` answers (OpenRouter-like). */
+export const fixtureModels: ChatModelDto[] = [
+  { id: "acme/tiny-chat", name: "Acme: Tiny Chat", contextLength: 8_000, structured: false },
+  { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek: V4.1 Flash", contextLength: 163_840, structured: true },
+  { id: "google/gemini-2.5-flash", name: "Google: Gemini 2.5 Flash", contextLength: 1_048_576, structured: true },
+];
 
 export function createFixtureHighlights(records: FixtureRecord[], transcripts: TranscriptClient, shorts: FixtureShorts, stepMs = 250): HighlightClient {
   let api: HighlightApiDto | null = null;
@@ -106,6 +113,17 @@ export function createFixtureHighlights(records: FixtureRecord[], transcripts: T
       const hasKey = key === null ? (api?.hasKey ?? false) : key !== "";
       api = { url: u.toString().replace(/\/+$/, ""), model: model.trim(), hasKey, local: loopback(u), privateRouting, checkedAt: now() };
       return settings();
+    },
+    async listChatModels(url, key) {
+      let u: URL;
+      try {
+        u = new URL(url.trim());
+      } catch {
+        throw err("INVALID_URL", "highlight-url-invalid");
+      }
+      if (key === "wrong") throw err("ACCESS_DENIED", "highlight-api");
+      if (u.hostname.endsWith(".invalid")) throw err("NETWORK_UNAVAILABLE", "highlight-api");
+      return structuredClone(fixtureModels);
     },
     async clearHighlightApi() {
       api = null;

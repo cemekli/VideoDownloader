@@ -119,6 +119,7 @@ const COMMANDS: &[&str] = &[
     "reveal_short",
     "get_highlight_api",
     "set_highlight_api",
+    "list_chat_models",
     "clear_highlight_api",
     "list_highlights",
     "suggest_highlights",
