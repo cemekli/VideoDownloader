@@ -9,6 +9,17 @@ export function formatDuration(ms: number | null): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** Time left for a running job, e.g. "45 s", "3 min", "1 h 05 min". Unknown is null. */
+export function formatEta(seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return `${h} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
 /** File size in binary units, e.g. "1.5 GB". Unknown is a dash. */
 export function formatBytes(n: number | null): string {
   if (n === null || !Number.isFinite(n) || n < 0) return "—";

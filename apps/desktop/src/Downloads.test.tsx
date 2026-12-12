@@ -60,6 +60,7 @@ describe("Downloads", () => {
     const bar = await screen.findByTestId("job-progress", undefined, SLOW);
     expect(await job()).toHaveTextContent("Up to 720p");
     await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "50"), SLOW);
+    expect(screen.getByTestId("job-progress-text")).toHaveTextContent("50% · 50 MB of 100 MB · 2.0 MB/s · 25 s left");
     expect(await job()).toHaveTextContent("Downloading video");
     await waitFor(() => expect(screen.getByTestId("downloads-done")).toBeVisible(), SLOW);
     expect(within(screen.getByTestId("downloads-done")).getByTestId("job-status")).toHaveTextContent("Done");
@@ -74,7 +75,8 @@ describe("Downloads", () => {
     await startDownload(user, "best");
     const bar = await screen.findByTestId("job-progress", undefined, SLOW);
     await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "50"), SLOW);
-    expect(bar).toHaveAttribute("aria-valuetext", "50 MB of about 100 MB");
+    // No percentage from an estimate (AC-09); the speed is real.
+    expect(bar).toHaveAttribute("aria-valuetext", "50 MB of about 100 MB · 2.0 MB/s");
     expect(bar).not.toHaveAttribute("data-indeterminate");
   });
 
@@ -94,6 +96,11 @@ describe("Downloads", () => {
     await startDownload(user, "720");
     const failed = await screen.findByTestId("downloads-failed", undefined, SLOW);
     expect(within(failed).getByTestId("job-error")).toHaveTextContent("Can't reach the internet");
+    // What yt-dlp said, behind Details.
+    const details = within(failed).getByTestId("job-error-details");
+    await user.click(within(details).getByText("Details"));
+    expect(within(details).getByTestId("job-error-message")).toHaveTextContent("getaddrinfo failed");
+    expect(details).toHaveTextContent("NETWORK_UNAVAILABLE");
     expect(within(failed).getByTestId("job-partial")).toHaveTextContent("50 MB");
     await user.click(within(failed).getByTestId("job-retry"));
     await waitFor(() => expect(screen.getByTestId("downloads-done")).toBeVisible(), SLOW);
