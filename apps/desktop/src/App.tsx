@@ -12,6 +12,8 @@ import { Onboarding } from "./components/Onboarding";
 import { Player } from "./components/Player";
 import { SessionsView } from "./components/Sessions";
 import { AiProcessingView } from "./components/AiProcessing";
+import { ShortsView } from "./components/ShortsView";
+import { ShortEditor } from "./components/ShortEditor";
 import { SuggestionReview } from "./components/SuggestionReview";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Results } from "./components/Results";
@@ -90,6 +92,7 @@ export function App({ client }: { client?: BackendClient }) {
   /** Item open in the player (F2.4), and whether Settings is open. */
   // The item in the player, and where to start (a search moment, F6.4).
   const [playing, setPlayingState] = useState<{ id: string; atMs: number | null } | null>(null);
+  const [makingShort, setMakingShort] = useState<{ itemId: string; title: string } | null>(null);
   const setPlaying = (id: string | null) => setPlayingState(id ? { id, atMs: null } : null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Item whose Download dialog is open (F3.8). */
@@ -329,7 +332,7 @@ export function App({ client }: { client?: BackendClient }) {
         void org.undo();
         return;
       }
-      if (e.key === "Delete" && !inTextField(e.target) && selectedIds.length > 0 && view !== "removed" && scope.kind !== "duplicates" && scope.kind !== "downloads" && scope.kind !== "sessions" && scope.kind !== "ai" && scope.kind !== "suggestions") {
+      if (e.key === "Delete" && !inTextField(e.target) && selectedIds.length > 0 && view !== "removed" && scope.kind !== "duplicates" && scope.kind !== "downloads" && scope.kind !== "sessions" && scope.kind !== "ai" && scope.kind !== "suggestions" && scope.kind !== "shorts") {
         e.preventDefault();
         void org.actions.remove(selectedIds);
         return;
@@ -404,12 +407,14 @@ export function App({ client }: { client?: BackendClient }) {
               ? t("ai.title")
             : scope.kind === "suggestions"
               ? t("review.title")
+            : scope.kind === "shorts"
+              ? t("shorts.title")
             : platforms.length === 1 && view === "all"
               ? PLATFORM_LABEL[platforms[0]!]
               : VIEW_LABEL[view];
   const smartInvalid = scope.kind === "smart" && !!sb?.smartCollections.find((x) => x.id === scope.id)?.invalid;
   /** Screens that are not a list of library items. */
-  const special = scope.kind === "duplicates" || scope.kind === "downloads" || scope.kind === "sessions" || scope.kind === "ai" || scope.kind === "suggestions";
+  const special = scope.kind === "duplicates" || scope.kind === "downloads" || scope.kind === "sessions" || scope.kind === "ai" || scope.kind === "suggestions" || scope.kind === "shorts";
   const total = data.status === "ready" && !special ? data.total : null;
 
   const importButtons = (
@@ -602,7 +607,9 @@ export function App({ client }: { client?: BackendClient }) {
               {meaningNote(data.meaning)}
             </p>
           )}
-          {scope.kind === "ai" ? (
+          {scope.kind === "shorts" ? (
+            <ShortsView client={c} notify={(m, tone) => toast(m, tone)} />
+          ) : scope.kind === "ai" ? (
             <AiProcessingView client={c} notify={(m, tone) => toast(m, tone)} onSettings={updateSettings} />
           ) : scope.kind === "suggestions" ? (
             <SuggestionReview
@@ -666,6 +673,7 @@ export function App({ client }: { client?: BackendClient }) {
               addToCollection: (id) => org.open({ kind: "add-to-collection", ids: [id] }),
               removeFromCollection: (id, cid) => org.actions.removeFromCollection([id], cid),
               play: (id) => setPlaying(id),
+              makeShort: (id, title) => setMakingShort({ itemId: id, title }),
               openMoment,
               openSource,
               download: (id, title) => setDownloading({ id, title }),
@@ -687,6 +695,20 @@ export function App({ client }: { client?: BackendClient }) {
         />
       )}
       {org.dialog}
+      {makingShort && (
+        <ShortEditor
+          client={c}
+          target={{ kind: "new", ...makingShort }}
+          onClose={() => setMakingShort(null)}
+          onSaved={(s, made) => {
+            setMakingShort(null);
+            // The details drawer would cover the Shorts screen.
+            if (compact) setDrawerOpen(false);
+            toast(t(made ? "shorts.queued" : "shorts.saved", { title: s.title }));
+            setScope({ kind: "shorts" });
+          }}
+        />
+      )}
       {playing && <Player client={c} itemId={playing.id} startAtMs={playing.atMs} onClose={() => setPlaying(null)} notify={(m, tone) => toast(m, tone)} />}
       {downloading && (
         <DownloadDialog

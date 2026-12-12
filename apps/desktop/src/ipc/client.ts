@@ -66,6 +66,9 @@ import type {
   ProposalGroupDto,
   DecideManyResult,
   DecideResult,
+  ShortClient,
+  ShortDto,
+  ShortsDto,
 } from "./types";
 import contract from "@fixtures/ipc-contract.json";
 import { IpcError } from "./errors";
@@ -76,6 +79,7 @@ import { createFixtureScreenText } from "./fixtureScreenText";
 import { createFixtureModels, fixtureMachine } from "./fixtureModels";
 import { createFixtureTranscripts } from "./fixtureTranscripts";
 import { createFixtureSuggest } from "./fixtureSuggest";
+import { createFixtureShorts } from "./fixtureShorts";
 
 export { IpcError } from "./errors";
 
@@ -127,8 +131,10 @@ export function createFixtureClient(records?: FixtureRecord[], scenario: Fixture
   const data = createFixtureData(recs, scenario, library);
   const models = createFixtureModels(scenario);
   const suggest = createFixtureSuggest(recs, library);
+  const shorts = createFixtureShorts(recs);
   return {
     ...data,
+    ...shorts,
     ...downloads.client,
     ...downloads.sessions,
     ...models,
@@ -332,6 +338,17 @@ const transcriptCommands: TranscriptClient = {
   exportNote: (itemId, segmentIds) => call<NoteExport>("export_note", { itemId, segmentIds }),
 };
 
+/** Short clips (F9.2). */
+const shortCommands: ShortClient = {
+  listShorts: () => call<ShortsDto>("list_shorts"),
+  createShort: (short) => call<ShortDto>("create_short", { short }),
+  updateShort: (short) => call<ShortDto>("update_short", { short }),
+  renderShort: (id) => call<ShortDto>("render_short", { id }),
+  cancelShort: (id) => call<ShortDto>("cancel_short", { id }),
+  deleteShort: (id) => call<ShortsDto>("delete_short", { id }),
+  revealShort: (id) => call<void>("reveal_short", { id }),
+};
+
 /** Real Tauri IPC client (STATE.md F0.3, F1.7). */
 export function createTauriClient(): BackendClient {
   return {
@@ -349,6 +366,7 @@ export function createTauriClient(): BackendClient {
     ...modelCommands,
     ...transcriptCommands,
     ...suggestCommands,
+    ...shortCommands,
     async onImportStatus(cb) {
       try {
         return await listen<ImportStatus>(IMPORT_EVENT, (e) => cb(e.payload));

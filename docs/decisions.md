@@ -1414,3 +1414,19 @@ STATE.md F9.1. SPEC §7.8 (SHO-03, SHO-05…SHO-07, SHO-10), §11.8, §13.1, §1
 - `crates/vv-engine/tests/shorts.rs` (gerçek FFmpeg; Linux'ta OpenH264, Windows CI'da Media Foundation): AC-61 (960×540 kaynaktan 2–8 s bulanık 9:16 → 960×1706, 6 s ±100 ms, H.264 + AAC, kaynak hash'i aynı), ortadan/elle/özgün çerçeveleme, stale ve yeniden üretimde eski dosyanın silinmesi, aralık kuralları ve iş açıkken düzenleme reddi, AC-62 (kuyruktayken iptal → `draft`; çalışırken kesilen iş yeniden açılışta tamamlanır; staging ve `shorts` klasöründe artık dosya yok), AC-64 (kaynak silinince klip ve dosya kalır), FFmpeg hata sınıflandırması.
 - `crates/vv-persistence/tests/jobs.rs`: her iş türü `job.type` CHECK'inden geçiyor; migration up/down testleri 0019'u kapsıyor.
 - Media Foundation kodlayıcısının Cuma'nın PC'sindeki kalite ve hızı F9.2'deki ekranla elle denenecek (DEC-18 ölçümü). Arayüz (Shorts ekranı, komutlar) F9.2'de.
+
+## ADR-0041: Shorts ekranı, klip komutları ve aralık seçimi
+
+STATE.md F9.2. SPEC §7.8 (SHO-01…SHO-03, SHO-07, SHO-09, SHO-12), §9.3 "Shorts", AC-64.
+
+**Bağlam.** F9.1 (ADR-0040) klip satırını ve `render_short` işini kurdu; kullanıcının klip oluşturacağı, izleyeceği ve yöneteceği bir yüz yoktu.
+
+**Karar.**
+
+- **Komutlar** (`shorts_commands.rs`): `list_shorts`, `create_short`, `update_short`, `render_short`, `cancel_short`, `delete_short`, `reveal_short`. Arayüz yalnız kimlik ve klip alanları gönderir, hiçbir zaman yol. `create_short` öğenin oynatılabilir video varlığını kendisi bulur ve gönderilen `assetId` ile eşleşmezse `FILE_MISSING` döner; süre kontrolü varlığın süresine göre yapılır. Hatalar: bulunamadı → `FILE_MISSING`, aralık/başlık → `INPUT_REJECTED`, iş açıkken düzenleme → `REVISION_CONFLICT`. `ShortDto` kaynağın bugünkü başlığını (silinmişse `null`, SHO-07), dosya varsa `url`'i ve son `render_short` işini taşır.
+- **Oynatma.** Üretilen dosya medya protokolünden `short/<klip-id>` ile sunulur; yol satırdan çözülür ve yalnız kökün `shorts/` klasöründeki düz bir dosya adı kabul edilir (`output_path`), aksi halde 404. Klip kimliği varlık kimliği yerine geçmez.
+- **Ekran.** Sol menüde "Shorts" (AI Processing'in altında). Liste: başlık, kaynak, aralık, çerçeve, boyut, durum; üretilirken ilerleme (`unitsDone/unitsTotal` = kodlanan ms) ve Durdur; Oynat (dosya varsa, uygulama içi), Klasörde göster, Düzenle (iş yokken ve kaynak varken), Sil (onaylı; kaynak değişmez). İş olayları ve iş sürerken saniyede bir okuma ile güncellenir. Üstte yayımlama hakkı notu (SHO-12).
+- **Düzenleyici.** Öğe ayrıntılarındaki "Make a short" düğmesi açar (video varlığı olan öğelerde). Gerçek video oynar; "Set start/end here" o anki konumu, ±0,5 s düğmeleri ince ayarı verir; aralık 5 s – 3 dk ve videonun içinde olmalı (dosyanın gerçek uzunluğu kayıttaki süreden önce gelir); 60 s üstü için platform notu; "Preview the range" başlangıçtan çalıp sonda durur. Çerçeve seçimi ve elle konum kaydırıcısı (0–1000). "Save" taslak bırakır, "Save and make video" kuyruğa da koyar ve Shorts ekranına geçer.
+- **Ertelendi.** Döküm satırlarından aralık seçme ve cümle sınırına oturtma (SHO-04, P1) F9.3'te altyazıyla birlikte yapılacak; `ShortClip` modeli değişmez.
+
+**Kanıt.** `apps/desktop/src-tauri/tests/ipc.rs` (`shorts_commands_match_contract`: oluştur/düzenle/üret/iptal/sil, hata kodları, listede yol yok), `tests/media_protocol.rs` (`short_clips_are_served_by_clip_id_and_nothing_else`), `src/Shorts.test.tsx`, `src/ipc/client.test.ts` (komut argümanları sözleşmeyle aynı), `e2e/shorts.spec.ts` (12 s H.264 kaynakla uçtan uca; 3 s videoda kesilemez; axe).
