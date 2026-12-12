@@ -3483,6 +3483,278 @@
         "id": "00000000-0000-4000-8000-00000000f101"
       },
       "response": null
+    },
+    "get_highlight_api": {
+      "args": {},
+      "response": {
+        "api": {
+          "url": "https://openrouter.ai/api/v1",
+          "model": "google/gemini-2.5-flash",
+          "hasKey": true,
+          "local": false,
+          "privateRouting": true,
+          "checkedAt": 1765540000000
+        },
+        "pending": 3
+      }
+    },
+    "set_highlight_api": {
+      "args": {
+        "url": "https://openrouter.ai/api/v1",
+        "model": "google/gemini-2.5-flash",
+        "key": null,
+        "allowRemote": true,
+        "privateRouting": true
+      },
+      "response": {
+        "api": {
+          "url": "https://openrouter.ai/api/v1",
+          "model": "google/gemini-2.5-flash",
+          "hasKey": true,
+          "local": false,
+          "privateRouting": true,
+          "checkedAt": 1765540000000
+        },
+        "pending": 3
+      }
+    },
+    "clear_highlight_api": {
+      "args": {},
+      "response": {
+        "api": null,
+        "pending": 3
+      }
+    },
+    "list_highlights": {
+      "args": {
+        "itemId": "00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "candidates": [
+          {
+            "id": "00000000-0000-4000-8000-00000000f201",
+            "startMs": 20000,
+            "endMs": 59000,
+            "title": "Harrier güverteye iniyor",
+            "reason": "Dikey iniş tek bir sahnede baştan sona görülüyor.",
+            "quote": "Harrier jeti güverteye dikey olarak iniyor",
+            "rank": 1,
+            "state": "proposed",
+            "shortId": null
+          },
+          {
+            "id": "00000000-0000-4000-8000-00000000f202",
+            "startMs": 120000,
+            "endMs": 171000,
+            "title": "Pilotun ilk uçuşu",
+            "reason": "Kısa ve kendi içinde tamamlanan bir hikâye.",
+            "quote": "ilk kez tek başıma uçtuğumda",
+            "rank": 2,
+            "state": "accepted",
+            "shortId": "00000000-0000-4000-8000-00000000f101"
+          }
+        ],
+        "lastRun": {
+          "model": "google/gemini-2.5-flash",
+          "url": "https://openrouter.ai/api/v1",
+          "local": false,
+          "errorCode": null,
+          "sentChars": 18234,
+          "requests": 1,
+          "tokensIn": 5120,
+          "tokensOut": 312,
+          "proposed": 4,
+          "kept": 2,
+          "createdAt": 1765540100000
+        },
+        "job": {
+          "id": "00000000-0000-4000-8000-00000000f301",
+          "kind": "suggest_highlights",
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "itemTitle": "Deniz kenarında sabah",
+          "itemPlatform": "youtube",
+          "status": "succeeded",
+          "phase": null,
+          "bytesDone": null,
+          "bytesTotal": null,
+          "bytesEstimate": null,
+          "unitsDone": 1,
+          "unitsTotal": 1,
+          "preset": null,
+          "attempts": 1,
+          "maxAttempts": 1,
+          "errorCode": null,
+          "errorMessage": null,
+          "speedBps": null,
+          "etaSeconds": null,
+          "blockedReason": null,
+          "nextRetryAt": null,
+          "partialBytes": 0,
+          "createdAt": 1794000100000,
+          "updatedAt": 1794000160000,
+          "finishedAt": 1794000160000,
+          "canRetry": false,
+          "canCancel": false,
+          "canRemovePartial": false
+        },
+        "outcome": null,
+        "shortId": null
+      }
+    },
+    "suggest_highlights": {
+      "args": {
+        "itemId": "00000000-0000-4000-8000-000000000001",
+        "transcriptId": "00000000-0000-4000-8000-00000000e001",
+        "force": false
+      },
+      "response": {
+        "candidates": [
+          {
+            "id": "00000000-0000-4000-8000-00000000f201",
+            "startMs": 20000,
+            "endMs": 59000,
+            "title": "Harrier güverteye iniyor",
+            "reason": "Dikey iniş tek bir sahnede baştan sona görülüyor.",
+            "quote": "Harrier jeti güverteye dikey olarak iniyor",
+            "rank": 1,
+            "state": "proposed",
+            "shortId": null
+          },
+          {
+            "id": "00000000-0000-4000-8000-00000000f202",
+            "startMs": 120000,
+            "endMs": 171000,
+            "title": "Pilotun ilk uçuşu",
+            "reason": "Kısa ve kendi içinde tamamlanan bir hikâye.",
+            "quote": "ilk kez tek başıma uçtuğumda",
+            "rank": 2,
+            "state": "accepted",
+            "shortId": "00000000-0000-4000-8000-00000000f101"
+          }
+        ],
+        "lastRun": {
+          "model": "google/gemini-2.5-flash",
+          "url": "https://openrouter.ai/api/v1",
+          "local": false,
+          "errorCode": null,
+          "sentChars": 18234,
+          "requests": 1,
+          "tokensIn": 5120,
+          "tokensOut": 312,
+          "proposed": 4,
+          "kept": 2,
+          "createdAt": 1765540100000
+        },
+        "job": {
+          "id": "00000000-0000-4000-8000-00000000f301",
+          "kind": "suggest_highlights",
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "itemTitle": "Deniz kenarında sabah",
+          "itemPlatform": "youtube",
+          "status": "succeeded",
+          "phase": null,
+          "bytesDone": null,
+          "bytesTotal": null,
+          "bytesEstimate": null,
+          "unitsDone": 1,
+          "unitsTotal": 1,
+          "preset": null,
+          "attempts": 1,
+          "maxAttempts": 1,
+          "errorCode": null,
+          "errorMessage": null,
+          "speedBps": null,
+          "etaSeconds": null,
+          "blockedReason": null,
+          "nextRetryAt": null,
+          "partialBytes": 0,
+          "createdAt": 1794000100000,
+          "updatedAt": 1794000160000,
+          "finishedAt": 1794000160000,
+          "canRetry": false,
+          "canCancel": false,
+          "canRemovePartial": false
+        },
+        "outcome": "queued",
+        "shortId": null
+      }
+    },
+    "decide_highlight": {
+      "args": {
+        "id": "00000000-0000-4000-8000-00000000f201",
+        "accept": true
+      },
+      "response": {
+        "candidates": [
+          {
+            "id": "00000000-0000-4000-8000-00000000f201",
+            "startMs": 20000,
+            "endMs": 59000,
+            "title": "Harrier güverteye iniyor",
+            "reason": "Dikey iniş tek bir sahnede baştan sona görülüyor.",
+            "quote": "Harrier jeti güverteye dikey olarak iniyor",
+            "rank": 1,
+            "state": "proposed",
+            "shortId": null
+          },
+          {
+            "id": "00000000-0000-4000-8000-00000000f202",
+            "startMs": 120000,
+            "endMs": 171000,
+            "title": "Pilotun ilk uçuşu",
+            "reason": "Kısa ve kendi içinde tamamlanan bir hikâye.",
+            "quote": "ilk kez tek başıma uçtuğumda",
+            "rank": 2,
+            "state": "accepted",
+            "shortId": "00000000-0000-4000-8000-00000000f101"
+          }
+        ],
+        "lastRun": {
+          "model": "google/gemini-2.5-flash",
+          "url": "https://openrouter.ai/api/v1",
+          "local": false,
+          "errorCode": null,
+          "sentChars": 18234,
+          "requests": 1,
+          "tokensIn": 5120,
+          "tokensOut": 312,
+          "proposed": 4,
+          "kept": 2,
+          "createdAt": 1765540100000
+        },
+        "job": {
+          "id": "00000000-0000-4000-8000-00000000f301",
+          "kind": "suggest_highlights",
+          "itemId": "00000000-0000-4000-8000-000000000001",
+          "itemTitle": "Deniz kenarında sabah",
+          "itemPlatform": "youtube",
+          "status": "succeeded",
+          "phase": null,
+          "bytesDone": null,
+          "bytesTotal": null,
+          "bytesEstimate": null,
+          "unitsDone": 1,
+          "unitsTotal": 1,
+          "preset": null,
+          "attempts": 1,
+          "maxAttempts": 1,
+          "errorCode": null,
+          "errorMessage": null,
+          "speedBps": null,
+          "etaSeconds": null,
+          "blockedReason": null,
+          "nextRetryAt": null,
+          "partialBytes": 0,
+          "createdAt": 1794000100000,
+          "updatedAt": 1794000160000,
+          "finishedAt": 1794000160000,
+          "canRetry": false,
+          "canCancel": false,
+          "canRemovePartial": false
+        },
+        "outcome": null,
+        "shortId": "00000000-0000-4000-8000-00000000f103"
+      }
     }
   },
   "domainError": {

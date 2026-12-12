@@ -311,6 +311,12 @@ fn main_capability_grants_only_app_commands() {
         "allow-cancel-short",
         "allow-delete-short",
         "allow-reveal-short",
+        "allow-get-highlight-api",
+        "allow-set-highlight-api",
+        "allow-clear-highlight-api",
+        "allow-list-highlights",
+        "allow-suggest-highlights",
+        "allow-decide-highlight",
         "allow-list-transcripts",
         "allow-get-transcript",
         "allow-fetch-captions",
@@ -2514,4 +2520,251 @@ fn shorts_commands_match_contract() {
     assert_eq!(gone["shorts"], json!([]));
     let e = invoke(&w, "render_short", json!({ "id": sid }), app_origin()).unwrap_err();
     assert_eq!(e["code"], "FILE_MISSING");
+}
+
+/// STATE.md F9.4, SPEC §17.5 AI-D02, SHO-11, AC-68: the Shorts chat API is
+/// its own checked setting (a remote host needs agreement), a request
+/// queues one job, the same question is not queued twice, an accepted
+/// candidate becomes a draft clip with captions, a decided one can't be
+/// decided again, and a rejected one is gone from the list.
+#[test]
+fn highlight_commands_match_contract() {
+    use vv_persistence::library::repo::{MediaAsset, StorageRoot};
+    use vv_persistence::library::*;
+    let d = tempfile::tempdir().unwrap();
+    let (app, id) = app_with_library(d.path());
+    let w = window(&app, "main");
+    let c = contract();
+    let spec = |cmd: &str| c["commands"][cmd]["response"].clone();
+
+    let g = ok(&w, "get_highlight_api", json!({}));
+    assert_same_shape(
+        &g,
+        &with_nulls_of(&g, &spec("get_highlight_api")),
+        "get_highlight_api",
+    );
+    assert!(g["api"].is_null());
+    assert_eq!(g["pending"], 0);
+
+    let transcript = {
+        let mut db =
+            Database::open(&d.path().join("db/library.sqlite"), &OpenOptions::default()).unwrap();
+        let c = db.writer();
+        let root = StorageRoot {
+            id: new_id(),
+            kind: StorageRootKind::ExternalImport,
+            label: "Videos".into(),
+            path: d.path().to_string_lossy().into_owned(),
+            volume_id: None,
+            status: StorageRootStatus::Available,
+            created_at: 1,
+            last_verified_at: None,
+        };
+        repo::insert_storage_root(c, &root).unwrap();
+        let mut a = MediaAsset::new(
+            &id,
+            AssetRole::Original,
+            MediaKind::Video,
+            StorageKind::ExternalReference,
+            &root.id,
+            "clip.mp4",
+            1,
+        );
+        a.duration_ms = Some(372_000);
+        a.size_bytes = Some(1_000);
+        repo::insert_media_asset(c, &a).unwrap();
+        use vv_persistence::transcripts::{self as tr, NewSegment, Provenance, Status};
+        let origin = tr::Origin {
+            item_id: id.clone(),
+            asset_id: Some(a.id.clone()),
+            language: "tr".into(),
+            provenance: Provenance::Imported,
+            provider: "import".into(),
+            model_id: None,
+            model_version: None,
+            source_fingerprint: "test".into(),
+            caption_kind: None,
+        };
+        let segs: Vec<NewSegment> = (0..30)
+            .map(|i| NewSegment::new(i * 10_000, i * 10_000 + 9_000, format!("Satır {i}")))
+            .collect();
+        let tx = c.transaction().unwrap();
+        let t = tr::save(&tx, &origin, Status::Ready, None, &segs, Some(372_000), 1).unwrap();
+        tx.commit().unwrap();
+        t.id
+    };
+
+    // No API: asking is refused.
+    let ask = json!({ "itemId": id, "transcriptId": transcript, "force": false });
+    let e = invoke(&w, "suggest_highlights", ask.clone(), app_origin()).unwrap_err();
+    assert_eq!(e["code"], "MODEL_MISSING");
+
+    // A remote API needs agreement (AI-D02).
+    let e = invoke(
+        &w,
+        "set_highlight_api",
+        json!({ "url": "https://openrouter.example.com/api/v1", "model": "m", "key": null, "allowRemote": false, "privateRouting": true }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "URL_BLOCKED");
+    let url = tiny_chat_api(None);
+    let s = ok(
+        &w,
+        "set_highlight_api",
+        json!({ "url": url, "model": "qwen3.5:9b", "key": null, "allowRemote": false, "privateRouting": true }),
+    );
+    assert_same_shape(
+        &s,
+        &with_nulls_of(&s, &spec("set_highlight_api")),
+        "set_highlight_api",
+    );
+    assert_same_shape(
+        &s["api"],
+        &spec("set_highlight_api")["api"],
+        "set_highlight_api.api",
+    );
+    assert_eq!(s["api"]["local"], true);
+    assert_eq!(s["api"]["privateRouting"], true);
+    assert_eq!(s["api"]["hasKey"], false);
+    // Tag suggestions keep their own setting.
+    assert!(ok(&w, "get_tag_suggest", json!({}))["api"].is_null());
+
+    let l = ok(&w, "list_highlights", json!({ "itemId": id }));
+    assert_same_shape(
+        &l,
+        &with_nulls_of(&l, &spec("list_highlights")),
+        "list_highlights",
+    );
+    assert_eq!(l["candidates"], json!([]));
+
+    // Asking queues one job; asking again while it is open reuses it.
+    let q = ok(&w, "suggest_highlights", ask.clone());
+    assert_same_shape(
+        &q,
+        &with_nulls_of(&q, &spec("suggest_highlights")),
+        "suggest_highlights",
+    );
+    assert_eq!(q["outcome"], "queued");
+    assert_eq!(q["job"]["kind"], "suggest_highlights");
+    let q2 = ok(&w, "suggest_highlights", ask.clone());
+    assert_eq!(q2["job"]["id"], q["job"]["id"]);
+    let e = invoke(
+        &w,
+        "suggest_highlights",
+        json!({ "itemId": id, "transcriptId": "nope", "force": false }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "FILE_MISSING");
+
+    // A finished run with two candidates (the job itself is tested in
+    // vv-engine).
+    {
+        use vv_persistence::highlights::{self as h, NewCandidate, RunRecord};
+        let mut db =
+            Database::open(&d.path().join("db/library.sqlite"), &OpenOptions::default()).unwrap();
+        let cand = |a: i64, b: i64, t: &str| NewCandidate {
+            start_ms: a,
+            end_ms: b,
+            title: t.into(),
+            reason: "Güçlü bir an.".into(),
+            quote: "Satır".into(),
+        };
+        h::save_run(
+            db.writer(),
+            &RunRecord {
+                item_id: &id,
+                transcript_id: &transcript,
+                provider_url: &url,
+                model: "qwen3.5:9b",
+                prompt_version: "1",
+                input_fingerprint: "fp",
+                error_code: None,
+                sent_chars: 1234,
+                requests: 1,
+                tokens_in: Some(400),
+                tokens_out: Some(80),
+                proposed: 3,
+            },
+            &[cand(20_000, 59_000, "Bir"), cand(100_000, 149_000, "İki")],
+            1_765_540_000_000,
+        )
+        .unwrap();
+    }
+    let l = ok(&w, "list_highlights", json!({ "itemId": id }));
+    assert_same_shape(
+        &l["candidates"][0],
+        &spec("list_highlights")["candidates"][0],
+        "list_highlights.candidates[0]",
+    );
+    assert_same_shape(
+        &l["lastRun"],
+        &with_nulls_of(&l["lastRun"], &spec("list_highlights")["lastRun"]),
+        "list_highlights.lastRun",
+    );
+    assert_eq!(l["lastRun"]["sentChars"], 1234);
+    assert_eq!(l["candidates"].as_array().unwrap().len(), 2);
+    assert_eq!(ok(&w, "get_highlight_api", json!({}))["pending"], 2);
+    let (first, second) = (
+        l["candidates"][0]["id"].as_str().unwrap().to_owned(),
+        l["candidates"][1]["id"].as_str().unwrap().to_owned(),
+    );
+
+    // Accept: a draft clip of the range, with captions from that transcript;
+    // nothing is rendered (SHO-11, AC-68).
+    let r = ok(
+        &w,
+        "decide_highlight",
+        json!({ "id": first, "accept": true }),
+    );
+    assert_same_shape(
+        &r,
+        &with_nulls_of(&r, &spec("decide_highlight")),
+        "decide_highlight",
+    );
+    let sid = r["shortId"].as_str().unwrap().to_owned();
+    let shorts = ok(&w, "list_shorts", json!({}));
+    let s = &shorts["shorts"][0];
+    assert_eq!(s["id"], sid);
+    assert_eq!(s["origin"], "ai_accepted");
+    assert_eq!(s["status"], "draft");
+    assert_eq!(
+        (s["startMs"].as_i64(), s["endMs"].as_i64()),
+        (Some(20_000), Some(59_000))
+    );
+    assert_eq!(s["title"], "Bir");
+    assert_eq!(s["captions"]["transcriptId"], transcript);
+    assert!(s["job"].is_null());
+    let accepted = r["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == first.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(accepted["state"], "accepted");
+    assert_eq!(accepted["shortId"], sid);
+    let e = invoke(
+        &w,
+        "decide_highlight",
+        json!({ "id": first, "accept": false }),
+        app_origin(),
+    )
+    .unwrap_err();
+    assert_eq!(e["code"], "REVISION_CONFLICT");
+
+    // Reject: gone from the list.
+    let r = ok(
+        &w,
+        "decide_highlight",
+        json!({ "id": second, "accept": false }),
+    );
+    assert!(r["shortId"].is_null());
+    assert!(!r.to_string().contains(&second));
+    assert_eq!(ok(&w, "get_highlight_api", json!({}))["pending"], 0);
+
+    let cl = ok(&w, "clear_highlight_api", json!({}));
+    assert_same_shape(&cl, &spec("clear_highlight_api"), "clear_highlight_api");
+    assert!(cl["api"].is_null());
 }

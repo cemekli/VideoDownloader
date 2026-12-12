@@ -7,6 +7,7 @@ import { errorMessage } from "../labels";
 import { Modal } from "./Modal";
 import { SessionsBlock } from "./Sessions";
 import { TranscriptionBlock } from "./Transcription";
+import { HighlightApiBlock } from "./Highlights";
 
 type Notify = (text: string, tone?: "info" | "error") => void;
 
@@ -283,6 +284,11 @@ export function SettingsDialog({
         <section aria-labelledby="set-transcription">
           <h3 id="set-transcription">{t("settings.transcription")}</h3>
           <TranscriptionBlock client={client} notify={notify} />
+        </section>
+
+        <section aria-labelledby="set-highlights">
+          <h3 id="set-highlights">{t("settings.highlights")}</h3>
+          <HighlightApiBlock client={client} notify={notify} />
         </section>
 
         <section aria-labelledby="set-storage">

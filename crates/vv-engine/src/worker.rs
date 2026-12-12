@@ -131,6 +131,33 @@ impl<'a, S: Store> Work<'a, S> {
         r.ok()
     }
 
+    /// Fails the job for good with `code`, whatever §19 says about it: for
+    /// a job that the user starts again by hand, where waiting blocked
+    /// (e.g. for a model the user's API does not have) helps nobody.
+    /// `message` must already be redacted.
+    pub fn fail_now(&self, code: ErrorCode, message: Option<&str>) -> Option<JobStatus> {
+        if let Some(stop) = self.stop.get() {
+            if matches!(stop, Stop::Cancel | Stop::Pause | Stop::Offline) {
+                return self.end_stopped(stop);
+            }
+            return None;
+        }
+        let now = self.cx.now();
+        let r = self.cx.store.write(|c| {
+            jobs::fail(
+                c,
+                self.id(),
+                self.generation(),
+                &jobs::Failure::Permanent,
+                code.as_str(),
+                message,
+                now,
+            )
+        });
+        self.notify();
+        r.ok()
+    }
+
     /// Ends the attempt with `code` as SPEC §19 / ADR-0020 say (retry, block,
     /// fail, cancel). `message` must already be redacted.
     pub fn end_error(&self, code: ErrorCode, message: Option<&str>) -> Option<JobStatus> {

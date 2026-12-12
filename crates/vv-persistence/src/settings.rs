@@ -105,6 +105,7 @@ const TRANSCRIPTION_CPU: &str = "transcription_cpu";
 const CONCURRENT: &str = "concurrent_downloads";
 const EMBEDDING_API: &str = "embedding_api";
 const SUGGEST_API: &str = "suggest_api";
+const HIGHLIGHT_API: &str = "highlight_api";
 
 /// The user's embedding API for search by meaning (STATE.md F7.1, SPEC
 /// AI-C07, ADR-0035): an OpenAI-compatible `/v1/embeddings`. Saved only
@@ -160,6 +161,37 @@ pub fn suggest_api(c: &Connection) -> Result<Option<SuggestApi>> {
 /// Sets or clears (`None`) the suggestion API.
 pub fn set_suggest_api(c: &Connection, api: Option<&SuggestApi>, now_ms: i64) -> Result<()> {
     write(c, SUGGEST_API, &api, now_ms)
+}
+
+/// The user's chat API for Shorts highlight suggestions (STATE.md F9.4,
+/// SPEC §17.5, ADR-0043): its own setting, so tags can stay on a small
+/// local model while highlights use a larger one (for example on
+/// OpenRouter). Saved only after a check got an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlightApi {
+    /// Base address, normalized (`https://openrouter.ai/api/v1`).
+    pub url: String,
+    pub model: String,
+    /// The API key in the OS credential store, if one was given.
+    pub key_ref: Option<String>,
+    /// The user agreed that transcript text goes to this address (AI-D02).
+    pub remote_allowed: bool,
+    /// Ask OpenRouter to route only to providers that keep no data
+    /// (`provider.zdr` and `data_collection: deny`, AI-D07).
+    #[serde(default)]
+    pub private_routing: bool,
+    pub checked_at: i64,
+}
+
+/// The highlight API, if one was set.
+pub fn highlight_api(c: &Connection) -> Result<Option<HighlightApi>> {
+    Ok(read::<Option<HighlightApi>>(c, HIGHLIGHT_API)?.flatten())
+}
+
+/// Sets or clears (`None`) the highlight API.
+pub fn set_highlight_api(c: &Connection, api: Option<&HighlightApi>, now_ms: i64) -> Result<()> {
+    write(c, HIGHLIGHT_API, &api, now_ms)
 }
 
 fn read_raw(c: &Connection, key: &str) -> Result<Option<String>> {

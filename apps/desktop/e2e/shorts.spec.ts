@@ -130,3 +130,46 @@ test("cuts a short on transcript lines with corrected captions (SHO-04, SHO-08)"
   await expect(row.getByTestId("short-has-captions")).toBeVisible();
   await expect(row).toHaveAttribute("data-status", "ready", { timeout: 10_000 });
 });
+
+test("AI highlights: set the Shorts API, get a moment, make it a draft (SHO-11, AI-D02)", async ({ page }, info) => {
+  await longSource(page);
+  await page.goto("/");
+  await expect(page.getByTestId("library-card").first()).toBeVisible();
+  // Settings → Shorts AI: another computer is asked about first.
+  await page.keyboard.press("Control+,");
+  const settings = page.getByTestId("settings");
+  const block = settings.getByTestId("highlight-api");
+  await block.getByTestId("highlight-api-model").fill("google/gemini-2.5-flash");
+  await block.getByTestId("highlight-api-key").fill("sk-or-test");
+  await block.getByTestId("highlight-api-save").click();
+  const consent = page.getByTestId("confirm-dialog");
+  await expect(consent.getByTestId("highlight-remote")).toContainText("Never sent");
+  expect(await serious(page, '[data-testid="confirm-dialog"]')).toEqual([]);
+  await consent.getByRole("button", { name: "Allow and check" }).click();
+  await expect(block.getByTestId("highlight-api-summary")).toContainText("google/gemini-2.5-flash");
+  await shot(page, "highlight-settings", info);
+  await block.getByTestId("highlight-api-edit").focus();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+
+  await page.locator('[data-testid="library-card"][data-id$="0005"]').dblclick();
+  const inspector = page.getByTestId("inspector");
+  const box = inspector.getByTestId("inspector-highlights");
+  await expect(box.getByTestId("highlights-no-transcript")).toBeVisible();
+  await inspector.getByTestId("transcribe-start").click();
+  await expect(inspector.getByTestId("transcript-row").first()).toBeVisible({ timeout: 10_000 });
+  // The section sees the new transcript by itself.
+  await box.getByTestId("highlights-ask").click({ timeout: 10_000 });
+  const moment = box.getByTestId("highlight");
+  await expect(moment).toHaveCount(1, { timeout: 10_000 });
+  await expect(moment.getByTestId("highlight-quote")).toContainText("Günaydın");
+  await expect(box.getByTestId("highlights-run")).toContainText("characters sent to google/gemini-2.5-flash");
+  expect(await serious(page, '[data-testid="inspector-highlights"]')).toEqual([]);
+  await shot(page, "highlights", info);
+  await moment.getByTestId("highlight-accept").click();
+  await box.getByTestId("highlight-open-shorts").click();
+  const row = page.getByTestId("short-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("data-status", "draft");
+  await expect(row.getByTestId("short-has-captions")).toBeVisible();
+});

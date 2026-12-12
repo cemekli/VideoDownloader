@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CollectionDto, DownloadClient, ItemDetail, JobDto, LibraryClient, OpResult, ModelClient, SuggestClient, TagRef, TranscriptClient, TranscriptMatchesDto } from "../ipc/types";
+import type { CollectionDto, DownloadClient, HighlightClient, ItemDetail, JobDto, LibraryClient, OpResult, ModelClient, SuggestClient, TagRef, TranscriptClient, TranscriptMatchesDto } from "../ipc/types";
 import { ItemTagSuggestions } from "./TagSuggest";
+import { ItemHighlights } from "./Highlights";
 import { Transcripts } from "./Transcripts";
 import { Moments } from "./Moments";
 import { ItemScreenText } from "./ScreenText";
@@ -55,6 +56,8 @@ export interface InspectorActions {
   openMoment?(segmentId: string): void;
   /** A suggested tag was accepted (F7.3): tags and counts changed. */
   tagsChanged?(op: OpResult | null): void;
+  /** Opens the Shorts screen (F9.4: an accepted highlight is a draft there). */
+  openShorts?(): void;
 }
 
 /**
@@ -78,6 +81,7 @@ export function Inspector({
   screenMoments = null,
   suggestions,
   screenText,
+  highlights,
 }: {
   client: LibraryClient;
   itemId: string | null;
@@ -103,6 +107,8 @@ export function Inspector({
   suggestions?: SuggestClient;
   /** Text on screen of the item (F7.4); without it the section is not shown. */
   screenText?: ScreenTextClient;
+  /** Highlights for Shorts (F9.4); without it the section is not shown. */
+  highlights?: HighlightClient & TranscriptClient;
 }) {
   const [state, setState] = useState<State>({ status: "idle" });
   const panel = useRef<HTMLElement>(null);
@@ -137,7 +143,7 @@ export function Inspector({
           Could not load the details ({state.code}).
         </p>
       );
-    return <Details detail={state.detail} client={client} collections={collections} actions={actions} downloadJob={downloadJob} transcripts={transcripts} moments={moments} meaningMoments={meaningMoments} screenMoments={screenMoments} suggestions={suggestions} screenText={screenText} onSaved={(detail) => setState({ status: "ready", detail })} />;
+    return <Details detail={state.detail} client={client} collections={collections} actions={actions} downloadJob={downloadJob} transcripts={transcripts} moments={moments} meaningMoments={meaningMoments} screenMoments={screenMoments} suggestions={suggestions} screenText={screenText} highlights={highlights} onSaved={(detail) => setState({ status: "ready", detail })} />;
   })();
 
   return (
@@ -185,6 +191,7 @@ function Details({
   screenMoments,
   suggestions,
   screenText,
+  highlights,
   onSaved,
 }: {
   detail: ItemDetail;
@@ -198,6 +205,7 @@ function Details({
   screenMoments: TranscriptMatchesDto | null;
   suggestions?: SuggestClient;
   screenText?: ScreenTextClient;
+  highlights?: HighlightClient & TranscriptClient;
   onSaved: (d: ItemDetail) => void;
 }) {
   const { item } = detail;
@@ -334,6 +342,7 @@ function Details({
         )
       )}
       {transcripts && <Transcripts key={`transcripts:${item.id}`} client={transcripts} itemId={item.id} />}
+      {highlights && detail.assets.some((a) => a.videoCodec !== null) && <ItemHighlights key={`highlights:${item.id}`} client={highlights} itemId={item.id} onOpenShorts={actions?.openShorts} />}
       {screenText && detail.assets.length > 0 && <ItemScreenText key={`screen-text:${item.id}`} client={screenText} itemId={item.id} onOpen={actions?.openMoment} />}
       {detail.assets.length > 0 && (
         <section data-testid="inspector-media">

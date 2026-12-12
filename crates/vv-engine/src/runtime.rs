@@ -17,7 +17,8 @@
 
 use crate::context::{Context, Store};
 use crate::{
-    captions, download, embed, metadata, models, screen_text, shorts, storage_move, transcribe,
+    captions, download, embed, highlights, metadata, models, screen_text, shorts, storage_move,
+    transcribe,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -50,6 +51,9 @@ pub const POOLS: &[(&[JobKind], usize)] = &[
     // One clip at a time: encoding uses most cores (F9.1). Apart from the
     // AI pool, so a long "read all" run does not hold clips back.
     (&[JobKind::RenderShort], 1),
+    // Highlight suggestions wait on the user's chat API, not on this PC
+    // (F9.4): apart from both, one at a time.
+    (&[JobKind::SuggestHighlights], 1),
 ];
 
 pub struct Engine<S: Store> {
@@ -224,6 +228,7 @@ pub fn dispatch<S: Store>(cx: &Context<S>, kind: JobKind, lease: jobs::Lease) {
         JobKind::Embedding | JobKind::Reindex => embed::run(cx, lease),
         JobKind::Ocr => screen_text::run(cx, lease),
         JobKind::RenderShort => shorts::run(cx, lease),
+        JobKind::SuggestHighlights => highlights::run(cx, lease),
         _ => {}
     }
 }
