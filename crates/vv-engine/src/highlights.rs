@@ -40,7 +40,7 @@ use vv_persistence::transcripts::{self, Status};
 use vv_secrets::SecretStore;
 
 /// Changes when the prompt or the checks do.
-pub const PROMPT_VERSION: &str = "1";
+pub const PROMPT_VERSION: &str = "2";
 /// Candidates kept per run (AI-D03's N).
 pub const MAX_CANDIDATES: usize = 5;
 /// Transcript characters per question to an API on this PC.
@@ -180,7 +180,46 @@ pub fn parts(lines: &[Line], max_chars: usize) -> Vec<Range<usize>> {
 }
 
 /// The system and user messages for one part.
-pub fn messages(title: &str, lines: &[Line], part: Range<usize>, total: usize) -> (String, String) {
+/// The English name of a transcript language code (`tr`, `en-US`), for
+/// the prompt; the code itself when it is not in the list.
+pub fn language_name(code: &str) -> String {
+    let base = code
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(code)
+        .to_ascii_lowercase();
+    let name = match base.as_str() {
+        "tr" => "Turkish",
+        "en" => "English",
+        "de" => "German",
+        "fr" => "French",
+        "es" => "Spanish",
+        "it" => "Italian",
+        "pt" => "Portuguese",
+        "nl" => "Dutch",
+        "ru" => "Russian",
+        "uk" => "Ukrainian",
+        "ar" => "Arabic",
+        "fa" => "Persian",
+        "az" => "Azerbaijani",
+        "ja" => "Japanese",
+        "ko" => "Korean",
+        "zh" => "Chinese",
+        "hi" => "Hindi",
+        "pl" => "Polish",
+        "el" => "Greek",
+        _ => return one_line(code).chars().take(20).collect(),
+    };
+    name.to_owned()
+}
+
+pub fn messages(
+    title: &str,
+    language: &str,
+    lines: &[Line],
+    part: Range<usize>,
+    total: usize,
+) -> (String, String) {
     let system = format!(
         "You pick the best moments of one long video to cut into short vertical clips. \
 You get the video's title and its transcript as numbered lines with start and end \
@@ -193,10 +232,16 @@ Answer only with JSON: {{\"candidates\": [{{\"first_line\": 12, \"last_line\": 1
 \"title\": \"...\", \"reason\": \"...\", \"quote\": \"...\"}}]}}. \
 first_line and last_line are line numbers from the transcript. title is a short clip \
 title (at most 8 words) and reason one sentence on why the moment works; write both in \
-the language of the transcript. quote is a few words copied exactly from those lines. \
+the transcript language named in the message, never in another language. quote is a few words copied exactly from those lines. \
 Best moment first. Answer with an empty list when no moment works."
     );
     let mut user = format!("Title: {}\n", cut(title, VIDEO_TITLE_MAX));
+    let lang = language_name(language);
+    if !lang.is_empty() && !language.eq_ignore_ascii_case("auto") {
+        user.push_str(&format!(
+            "Transcript language: {lang}. Write title and reason in {lang}.\n"
+        ));
+    }
     if part.start > 0 || part.end < total {
         user.push_str(&format!(
             "This is part of the transcript (lines {} to {} of {}).\n",
@@ -383,6 +428,8 @@ pub enum Requested {
 #[derive(Debug, Clone)]
 pub struct Input {
     pub title: String,
+    /// The transcript's language code (`tr`, `en`), as stored.
+    pub language: String,
     pub lines: Vec<Line>,
     pub duration_ms: Option<i64>,
 }
@@ -413,6 +460,7 @@ pub fn input(c: &Connection, item_id: &str, transcript_id: &str) -> Option<Input
     let duration_ms = crate::screen_text::video_asset(c, item_id).and_then(|a| a.duration_ms);
     Some(Input {
         title: item.display_title(),
+        language: t.origin.language.clone(),
         lines,
         duration_ms,
     })
@@ -438,6 +486,7 @@ pub fn fingerprint(cfg: &HighlightApi, input: &Input) -> String {
         cfg.model.trim(),
         routing,
         &input.title,
+        &input.language,
         &lines,
     ])
 }
@@ -569,7 +618,13 @@ fn suggest<S: Store>(w: &Work<'_, S>, item_id: &str, transcript_id: &str) {
             w.end_stopped(w.stopped().unwrap_or(crate::worker::Stop::Cancel));
             return;
         }
-        let (system, user) = messages(&input.title, &input.lines, part.clone(), input.lines.len());
+        let (system, user) = messages(
+            &input.title,
+            &input.language,
+            &input.lines,
+            part.clone(),
+            input.lines.len(),
+        );
         tally.sent_chars += (system.chars().count() + user.chars().count()) as i64;
         tally.requests += 1;
         let answer = match api.ask(&system, &user, &schema(), routing.as_ref(), || {
@@ -738,7 +793,13 @@ pub fn check_api(api: &ChatApi, private_routing: bool) -> Result<(), EmbedError>
             text: "Today we spend a day in Istanbul.".into(),
         },
     ];
-    let (system, user) = messages("İstanbul'da bir gün / A day in Istanbul", &lines, 0..2, 2);
+    let (system, user) = messages(
+        "İstanbul'da bir gün / A day in Istanbul",
+        "tr",
+        &lines,
+        0..2,
+        2,
+    );
     let a = api.ask(
         &system,
         &user,
@@ -763,6 +824,21 @@ mod tests {
                 text: format!("line {i} with a few words of text"),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_prompt_names_the_transcript_language() {
+        assert_eq!(language_name("tr"), "Turkish");
+        assert_eq!(language_name("en-US"), "English");
+        assert_eq!(language_name("xx"), "xx");
+        let (system, user) = messages("V", "en", &lines(3), 0..3, 3);
+        assert!(system.contains("never in another language"));
+        assert!(
+            user.contains("Transcript language: English. Write title and reason in English."),
+            "{user}"
+        );
+        let (_, auto) = messages("V", "auto", &lines(3), 0..3, 3);
+        assert!(!auto.contains("Transcript language"));
     }
 
     #[test]
