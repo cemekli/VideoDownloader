@@ -86,5 +86,23 @@
     "-f",
     "image2",
     "-n"
+  ],
+  "shortOutput": [
+    "-map",
+    "[v]",
+    "-map",
+    "0:a:0?",
+    "-sn",
+    "-dn",
+    "-movflags",
+    "+faststart",
+    "-progress",
+    "pipe:1",
+    "-nostats",
+    "-protocol_whitelist",
+    "file",
+    "-f",
+    "mp4",
+    "-n"
   ]
 }

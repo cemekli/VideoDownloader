@@ -77,6 +77,8 @@ str_enum!(
         ModelDownload => "model_download",
         Reindex => "reindex",
         StorageMove => "storage_move",
+        RenderShort => "render_short",
+        SuggestHighlights => "suggest_highlights",
     }
 );
 

@@ -18,6 +18,7 @@ pub mod proposals;
 pub mod restore;
 pub mod screen_text;
 pub mod settings;
+pub mod shorts;
 pub mod transcripts;
 pub mod vectors;
 

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use vv_domain::error::ErrorCode;
 use vv_ffmpeg::args::{self, ArgsError};
 use vv_ffmpeg::probe::rejected_demuxer;
+use vv_ffmpeg::short::{self, Encoder, Framing, ShortRender};
 use vv_ffmpeg::*;
 
 fn repo() -> PathBuf {
@@ -40,6 +41,7 @@ fn fixed_args_match_the_probe_script() {
     assert_eq!(strings(&a["thumbnailOutput"]), args::THUMBNAIL_OUTPUT);
     assert_eq!(strings(&a["audioWavOutput"]), args::AUDIO_WAV_OUTPUT);
     assert_eq!(strings(&a["framesOutput"]), args::FRAMES_OUTPUT);
+    assert_eq!(strings(&a["shortOutput"]), short::SHORT_OUTPUT);
     // The build the fixtures are checked against is the one the manifest pins.
     let m = json("tools/manifest.json");
     let ff = m["tools"]
@@ -242,4 +244,140 @@ fn frames_keep_sparse_and_scene_frames_and_read_their_times() {
     );
     let list = "frame:0    pts:0       pts_time:0\nlavfi.scene_score=0.000000\nframe:1    pts:51200   pts_time:4.04\nframe:2 pts:1 pts_time:nan\n";
     assert_eq!(args::parse_frame_list(list), vec![0, 4040]);
+}
+
+fn clip(w: u32, h: u32, framing: Framing) -> ShortRender {
+    ShortRender {
+        start_ms: 2_000,
+        end_ms: 62_000,
+        src_width: w,
+        src_height: h,
+        framing,
+        encoder: Encoder::MediaFoundation,
+    }
+}
+
+/// SHO-05 (F9.1): output sizes are 9:16 or the source ratio, even, and
+/// never larger than the source.
+#[test]
+fn short_output_sizes() {
+    use Framing::*;
+    let cases = [
+        // 1080p landscape.
+        (1920, 1080, Blur, (1080, 1920)),
+        (1920, 1080, Center, (606, 1076)),
+        (1920, 1080, Original, (1920, 1080)),
+        // 4K: the original ratio is scaled down to 1920 on the long side.
+        (3840, 2160, Original, (1920, 1080)),
+        (3840, 2160, Center, (1080, 1920)),
+        // A phone video already 9:16.
+        (1080, 1920, Center, (1080, 1920)),
+        (1080, 1920, Blur, (1080, 1920)),
+        (2160, 3840, Original, (1080, 1920)),
+        // Small and odd sizes stay small and become even.
+        (640, 360, Blur, (640, 1136)),
+        (641, 361, Center, (202, 358)),
+    ];
+    for (w, h, f, want) in cases {
+        assert_eq!(short::output_size(&clip(w, h, f)), want, "{w}x{h} {f:?}");
+    }
+}
+
+#[test]
+fn short_filters_are_built_from_numbers_only() {
+    let f = short::filter(&clip(1920, 1080, Framing::Center));
+    assert_eq!(
+        f,
+        "[0:v:0]crop=w=606:h=1080:x=656:y=0,scale=w=606:h=1076,setsar=1[v]"
+    );
+    let left = short::filter(&clip(1920, 1080, Framing::Manual { pos_milli: 0 }));
+    assert!(left.contains("x=0:y=0"), "{left}");
+    let right = short::filter(&clip(1920, 1080, Framing::Manual { pos_milli: 1000 }));
+    assert!(right.contains("x=1314:y=0"), "{right}");
+    // A source taller than 9:16 moves the window up and down.
+    let tall = short::filter(&clip(1080, 2400, Framing::Manual { pos_milli: 1000 }));
+    assert!(tall.contains("crop=w=1080:h=1920:x=0:y=480"), "{tall}");
+    let blur = short::filter(&clip(1920, 1080, Framing::Blur));
+    assert!(blur.contains("gblur=sigma=12"), "{blur}");
+    assert!(!blur.contains("boxblur"), "boxblur is GPL-only");
+    assert!(blur.ends_with("setsar=1[v]"), "{blur}");
+}
+
+#[test]
+fn short_args_cut_encode_and_stay_on_local_files() {
+    let dir = std::env::temp_dir();
+    let a = os(short::short_args(
+        &dir.join("in.mp4"),
+        &dir.join("out.mp4"),
+        &clip(1920, 1080, Framing::Blur),
+    )
+    .unwrap());
+    let at = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
+    assert_eq!(at("-ss"), "2.000");
+    assert_eq!(at("-t"), "60.000");
+    assert_eq!(at("-c:v"), "h264_mf");
+    assert_eq!(at("-c:a"), "aac_mf");
+    assert_eq!(at("-ar"), "48000");
+    assert_eq!(at("-b:v"), "8000k");
+    assert_eq!(at("-protocol_whitelist"), "file");
+    assert_eq!(at("-format_whitelist"), args::FORMAT_WHITELIST);
+    // -ss is an input option: it comes before -i.
+    assert!(a.iter().position(|x| x == "-ss") < a.iter().position(|x| x == "-i"));
+    assert!(a.last().unwrap().starts_with("file:"));
+    assert!(a.ends_with(&[
+        "-n".to_owned(),
+        format!("file:{}", dir.join("out.mp4").display())
+    ]));
+    let o = os(short::short_args(
+        &dir.join("in.mp4"),
+        &dir.join("out.mp4"),
+        &ShortRender {
+            encoder: Encoder::OpenH264,
+            ..clip(1920, 1080, Framing::Blur)
+        },
+    )
+    .unwrap());
+    assert!(o.contains(&"libopenh264".to_owned()));
+    assert!(!o.iter().any(|x| x.contains("x264")));
+
+    assert_eq!(
+        short::short_args(
+            Path::new("in.mp4"),
+            &dir.join("o.mp4"),
+            &clip(1920, 1080, Framing::Blur)
+        ),
+        Err(short::ShortError::NotAbsolute)
+    );
+    for (a, b) in [(0, 4_999), (0, 180_001), (-1, 10_000)] {
+        let r = ShortRender {
+            start_ms: a,
+            end_ms: b,
+            ..clip(1920, 1080, Framing::Blur)
+        };
+        assert_eq!(
+            short::short_args(&dir.join("i.mp4"), &dir.join("o.mp4"), &r),
+            Err(short::ShortError::BadRange)
+        );
+    }
+    assert_eq!(
+        short::short_args(
+            &dir.join("i.mp4"),
+            &dir.join("o.mp4"),
+            &clip(0, 1080, Framing::Blur)
+        ),
+        Err(short::ShortError::BadSize)
+    );
+}
+
+#[test]
+fn short_progress_lines() {
+    assert_eq!(short::parse_progress("out_time_us=1500000"), Some(1500));
+    assert_eq!(short::parse_progress("out_time_us=N/A"), None);
+    assert_eq!(short::parse_progress("out_time_us=-5"), None);
+    assert_eq!(short::parse_progress("progress=end"), None);
+    assert_eq!(short::check_range(0, 6_000, Some(5_990)), Ok(()));
+    assert_eq!(
+        short::check_range(0, 6_000, Some(5_000)),
+        Err(short::ShortError::BadRange)
+    );
 }
