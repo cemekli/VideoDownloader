@@ -127,6 +127,13 @@ pub fn prepare(
     })
 }
 
+impl Prepared {
+    /// Where [`render`] writes the frame.
+    pub fn output(&self) -> &Path {
+        &self.output
+    }
+}
+
 /// Step 2 (no database): FFmpeg writes the frame. Returns its size.
 pub fn render(tools: &MediaTools, p: &Prepared) -> Result<u64, ThumbnailError> {
     if let Some(dir) = p.output.parent() {

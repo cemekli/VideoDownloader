@@ -896,6 +896,15 @@ export const en = {
   "highlights.item.accepted": "“{title}” is a draft on the Shorts screen. Make the video there.",
   "highlights.item.draft": "Draft on the Shorts screen.",
   "highlights.item.open_shorts": "Open Shorts",
+  "topbar.search_label": "Search library",
+  "topbar.search_placeholder": "Search titles, notes, creators…",
+  "topbar.save_link": "Save this link as a bookmark",
+  "inspector.selected.one": "{count} item selected.",
+  "inspector.selected.other": "{count} items selected.",
+  "inspector.empty": "Select an item to see its details.",
+  "inspector.loading": "Loading details…",
+  "inspector.load_failed": "Could not load the details ({code}). Nothing was changed.",
+  "inspector.retry": "Try again",
 } as const;
 
 export type MessageKey = keyof typeof en;

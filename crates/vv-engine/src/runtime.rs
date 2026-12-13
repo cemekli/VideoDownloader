@@ -88,10 +88,20 @@ impl<S: Store> Engine<S> {
         cx.store.write(|c| {
             let _ = jobs::recover(c, now);
             let _ = jobs::set_offline(c, offline, now);
-            let _ = storage_move::retry_cleanups(c, now);
             let _ = metadata::enqueue_pending(c, now, 500);
             models::reconcile(c, &cx.dirs.models, now);
         });
+        // Old copies left by a move: checked and deleted without holding
+        // the writer, since each check hashes a file (REVIEW_ASTRA B1).
+        let cleanups = cx.store.read(storage_move::pending_cleanups);
+        let done: Vec<_> = cleanups
+            .into_iter()
+            .filter(storage_move::finish_cleanup)
+            .collect();
+        if !done.is_empty() {
+            cx.store
+                .write(|c| storage_move::mark_cleaned(c, &done, cx.now()));
+        }
         self.unblock_tools();
         // Cookie-file working copies left by a crash (§21.1), then secrets
         // no profile points at (ADR-0022, ADR-0024).

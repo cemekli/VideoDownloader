@@ -227,3 +227,189 @@ fn a_cancelled_move_leaves_each_asset_in_exactly_one_root() {
         Some(f.src.id.as_str())
     );
 }
+
+// ---- REVIEW_ASTRA B1–B5: the last good copy is never lost.
+
+fn enqueue(f: &Fixture) -> String {
+    let now = f.lib.clock.now_ms();
+    f.lib.write(|c| {
+        storage_move::enqueue(c, &f.src.id, &f.dst.id, now)
+            .unwrap()
+            .id
+    })
+}
+
+/// Writes one step row as a crashed attempt would have left it.
+fn step_row(f: &Fixture, job: &str, i: usize, step: &str) {
+    let (a, bytes) = &f.assets[i];
+    let hash = sha(bytes);
+    f.lib.write(|c| {
+        c.execute(
+            "INSERT INTO storage_move_step (job_id, asset_id, step, source_root_id, source_ref, target_ref, size_bytes, content_hash, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, 1)",
+            params![job, a.id, step, f.src.id, a.storage_ref, bytes.len() as i64, hash],
+        )
+        .unwrap()
+    });
+}
+
+/// The asset was switched to the target and the attempt stopped before the
+/// old copy went. `target` is what is at the new place now.
+fn switched_with_target(f: &Fixture, job: &str, target: Option<&[u8]>, step: &str) {
+    let (a, _) = &f.assets[0];
+    let fin = path_of(&f.dst, a);
+    std::fs::create_dir_all(fin.parent().unwrap()).unwrap();
+    if let Some(b) = target {
+        std::fs::write(&fin, b).unwrap();
+    }
+    f.lib
+        .write(|c| repo::relocate_asset(c, &a.id, &f.dst.id, &a.storage_ref, None).unwrap());
+    step_row(f, job, 0, step);
+}
+
+fn same_len_other_bytes(b: &[u8]) -> Vec<u8> {
+    let mut v = b.to_vec();
+    let last = v.len() - 1;
+    v[last] ^= 0xff;
+    v
+}
+
+#[test]
+fn a_restart_after_the_switch_never_deletes_the_last_good_copy() {
+    // B1, AC-43: the new copy vanished (or changed) after the switch was
+    // committed; the old copy is the only good one left.
+    for damaged in [None, Some(true)] {
+        let f = fixture(1);
+        let job = enqueue(&f);
+        let bytes = f.assets[0].1.clone();
+        let target = damaged.map(|_| same_len_other_bytes(&bytes));
+        switched_with_target(&f, &job, target.as_deref(), "switched");
+        f.lib.engine.reconcile();
+        f.lib.run();
+        assert_eq!(f.lib.job(&job).status, JobStatus::Succeeded, "{damaged:?}");
+        assert_consistent(&f);
+        let a = &f.assets[0].0;
+        assert_eq!(
+            std::fs::read(path_of(&f.dst, a)).unwrap(),
+            bytes,
+            "copied again"
+        );
+    }
+}
+
+#[test]
+fn the_start_up_clean_up_keeps_the_old_copy_when_the_new_one_is_bad() {
+    // B1: `cleanup_pending` is retried at start-up only against a good copy.
+    let f = fixture(1);
+    let job = enqueue(&f);
+    let (a, bytes) = f.assets[0].clone();
+    let other = same_len_other_bytes(&bytes);
+    switched_with_target(&f, &job, Some(&other), "cleanup_pending");
+    let now = f.lib.clock.now_ms();
+    assert_eq!(f.lib.write(|c| storage_move::retry_cleanups(c, now)), 0);
+    assert_eq!(
+        std::fs::read(path_of(&f.src, &a)).unwrap(),
+        bytes,
+        "old copy kept"
+    );
+    // Once the new copy is good, the old one goes.
+    std::fs::write(path_of(&f.dst, &a), &bytes).unwrap();
+    f.lib.engine.reconcile();
+    assert!(!path_of(&f.src, &a).exists());
+    assert_consistent(&f);
+}
+
+#[test]
+fn a_different_file_at_the_target_is_never_overwritten() {
+    // B2, SPEC §14.2–14.3.
+    let f = fixture(1);
+    let (a, bytes) = f.assets[0].clone();
+    let fin = path_of(&f.dst, &a);
+    std::fs::create_dir_all(fin.parent().unwrap()).unwrap();
+    let theirs = b"someone else's file".to_vec();
+    std::fs::write(&fin, &theirs).unwrap();
+    let job = enqueue(&f);
+    f.lib.run();
+    assert_ne!(f.lib.job(&job).status, JobStatus::Succeeded);
+    assert_eq!(std::fs::read(&fin).unwrap(), theirs, "target untouched");
+    assert_eq!(
+        std::fs::read(path_of(&f.src, &a)).unwrap(),
+        bytes,
+        "source kept"
+    );
+    assert_consistent(&f);
+}
+
+#[test]
+fn step_rows_cut_short_are_completed_not_taken_as_done() {
+    // B3, AC-43: only the first row was written before the crash.
+    let f = fixture(2);
+    let job = enqueue(&f);
+    step_row(&f, &job, 0, "pending");
+    f.lib.run();
+    assert_eq!(f.lib.job(&job).status, JobStatus::Succeeded);
+    for (a, _) in &f.assets {
+        let now = f
+            .lib
+            .write(|c| repo::get_media_asset(c, &a.id).unwrap().unwrap());
+        assert_eq!(now.storage_root_id, f.dst.id, "{} moved", a.id);
+        assert!(!path_of(&f.src, a).exists());
+    }
+    assert_consistent(&f);
+}
+
+#[test]
+fn a_source_changed_since_it_was_recorded_stops_the_move() {
+    // B4, SPEC §13.3: same length, other bytes; no endless copying.
+    let f = fixture(1);
+    let (a, bytes) = f.assets[0].clone();
+    let changed = same_len_other_bytes(&bytes);
+    std::fs::write(path_of(&f.src, &a), &changed).unwrap();
+    let job = enqueue(&f);
+    let started = std::time::Instant::now();
+    f.lib.run();
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    let j = f.lib.job(&job);
+    assert_ne!(j.status, JobStatus::Succeeded);
+    assert_eq!(
+        std::fs::read(path_of(&f.src, &a)).unwrap(),
+        changed,
+        "source kept"
+    );
+    let now = f
+        .lib
+        .write(|c| repo::get_media_asset(c, &a.id).unwrap().unwrap());
+    assert_eq!(now.storage_root_id, f.src.id);
+}
+
+#[test]
+fn a_worker_whose_lease_ran_out_changes_nothing() {
+    // B5, SPEC §13.2: the job was handed to another worker meanwhile.
+    let f = fixture(2);
+    let job = enqueue(&f);
+    let now = f.lib.clock.now_ms();
+    let old = f
+        .lib
+        .write(|c| jobs::claim(c, "old-run", &[JobKind::StorageMove], 1, false, now))
+        .unwrap()
+        .unwrap();
+    f.lib.clock.advance(31_000);
+    let now = f.lib.clock.now_ms();
+    f.lib.write(|c| jobs::reclaim_expired(c, now).unwrap());
+    let new = f
+        .lib
+        .write(|c| jobs::claim(c, "new-run", &[JobKind::StorageMove], 1, false, now))
+        .unwrap()
+        .unwrap();
+    assert_ne!(old.generation, new.generation);
+    storage_move::run(f.lib.cx(), old);
+    for (a, bytes) in &f.assets {
+        let now = f
+            .lib
+            .write(|c| repo::get_media_asset(c, &a.id).unwrap().unwrap());
+        assert_eq!(now.storage_root_id, f.src.id, "no switch by the old worker");
+        assert_eq!(&std::fs::read(path_of(&f.src, a)).unwrap(), bytes);
+    }
+    storage_move::run(f.lib.cx(), new);
+    assert_eq!(f.lib.job(&job).status, JobStatus::Succeeded);
+    assert_consistent(&f);
+}

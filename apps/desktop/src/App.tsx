@@ -314,18 +314,21 @@ export function App({ client }: { client?: BackendClient }) {
   // Global keys (§9.4): Ctrl+K focuses search; Esc closes the topmost surface.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // An open dialog owns the keyboard: Delete, Ctrl+K and the rest must
+      // not reach the library behind it (§9.4, REVIEW_ASTRA S1).
+      const dialogOpen = addUrl !== null || org.dialog || playing || settingsOpen || downloading !== null || makingShort !== null || document.querySelector('[role="dialog"][aria-modal="true"]:not([data-testid="inspector"])') !== null;
+      if (dialogOpen) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key === "," && addUrl === null && !org.dialog && !playing) {
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
         setSettingsOpen(true);
         return;
       }
-      if (addUrl !== null || org.dialog || playing || settingsOpen) return; // dialogs handle their own keys
       // Ctrl+Z: undo the last organize operation (§7.3), outside text fields.
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !inTextField(e.target)) {
         e.preventDefault();
@@ -345,7 +348,7 @@ export function App({ client }: { client?: BackendClient }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navOpen, inspectorVisible, compact, closeInspector, text, selection.ids.size, items, addUrl, org, selectedIds, view, scope.kind, playing, settingsOpen]);
+  }, [navOpen, inspectorVisible, compact, closeInspector, text, selection.ids.size, items, addUrl, org, selectedIds, view, scope.kind, playing, settingsOpen, downloading, makingShort]);
 
   const openSource = (id: string) =>
     c.openSource(id).then(
@@ -734,6 +737,8 @@ export function App({ client }: { client?: BackendClient }) {
           onLibraryChanged={() => {
             setReloadKey((k) => k + 1);
             org.refresh();
+            // A restored backup brings its own settings, Offline Mode too.
+            c.getSettings().then(replaceSettings, () => {});
           }}
           onOpenSessions={() => {
             setSettingsOpen(false);

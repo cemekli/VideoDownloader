@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { dialogKeys } from "./Modal";
 import { errorCode } from "../ipc/errors";
 import type { BackendClient, LibraryItemDto, SaveUrlResult, UrlCheck } from "../ipc/types";
 import { PLATFORM_LABEL, urlErrorMessage, urlWarningMessage } from "../labels";
@@ -96,24 +97,7 @@ export function AddUrlDialog({ client, initialUrl, online, onClose, onSaved, onO
   };
 
   // Esc closes; Tab stays inside the dialog (§9.4).
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    if (e.key !== "Tab") return;
-    const f = [...(dialog.current?.querySelectorAll<HTMLElement>("input, button:not(:disabled)") ?? [])];
-    const i = f.indexOf(document.activeElement as HTMLElement);
-    if (e.shiftKey && i <= 0) {
-      e.preventDefault();
-      f[f.length - 1]?.focus();
-    } else if (!e.shiftKey && i === f.length - 1) {
-      e.preventDefault();
-      f[0]?.focus();
-    }
-  };
+  const onKeyDown = (e: React.KeyboardEvent) => dialogKeys(e, dialog.current, onClose);
 
   const fieldError = check.state === "error" ? check.code : saveError;
   // Enabled while the check is still running: paste + Enter saves at once,

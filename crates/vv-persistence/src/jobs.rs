@@ -693,6 +693,22 @@ pub fn checkpoint_with(
     Ok(())
 }
 
+/// Runs the handler's own writes in one transaction, only while
+/// `generation` still holds the job: a worker whose lease ran out and was
+/// handed to another changes nothing (§13.2).
+pub fn while_held<T>(
+    c: &mut Connection,
+    id: &str,
+    generation: i64,
+    with: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let tx = c.transaction()?;
+    held(&tx, id, generation)?;
+    let out = with(&tx)?;
+    tx.commit()?;
+    Ok(out)
+}
+
 /// Marks the job succeeded.
 pub fn succeed(c: &mut Connection, id: &str, generation: i64, now: i64) -> Result<()> {
     succeed_with(c, id, generation, now, |_| Ok(()))

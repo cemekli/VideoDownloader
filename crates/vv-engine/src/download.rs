@@ -200,8 +200,16 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
     // A file placed by an attempt that crashed before its commit (§13.2).
     if let Some(cp) = w.lease.job.checkpoint_ref.clone() {
         if let Some(rest) = cp.strip_prefix(PLACED) {
-            if let Some((root_id, storage_ref)) = rest.split_once('/') {
-                if let Some(done) = adopt_placed(&w, &media, &item.id, root_id, storage_ref) {
+            if let Some((root_id, placed)) = rest.split_once('/') {
+                // `<ref>#<size>:<sha256>` since REVIEW_ASTRA B6; older
+                // checkpoints carry the reference alone.
+                let (storage_ref, expect) = match placed.split_once('#') {
+                    Some((r, e)) => (r, e.split_once(':')),
+                    None => (placed, None),
+                };
+                let expect = expect.and_then(|(n, h)| Some((n.parse::<i64>().ok()?, h)));
+                if let Some(done) = adopt_placed(&w, &media, &item.id, root_id, storage_ref, expect)
+                {
                     if done {
                         return;
                     }
@@ -351,7 +359,15 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
     };
     phase(&w, "finalize");
     let target = vv_import::fsutil::resolve_ref(Path::new(&root.path), &asset.storage_ref);
-    let cp = format!("{PLACED}{}/{}", root.id, asset.storage_ref);
+    // What the placed file must be, so a copy cut short is never adopted
+    // as the download (REVIEW_ASTRA B6).
+    let cp = format!(
+        "{PLACED}{}/{}#{}:{}",
+        root.id,
+        asset.storage_ref,
+        asset.size_bytes.unwrap_or(-1),
+        asset.content_hash.as_deref().unwrap_or("")
+    );
     let now = cx.now();
     if cx
         .store
@@ -437,36 +453,74 @@ fn media_root_detail(c: &Connection, dirs: &crate::context::Dirs) -> Option<Stri
 }
 
 /// Moves the verified file into place: rename on the same volume, else copy,
-/// check size and hash, then remove the staged copy.
+/// check size and hash, then remove the staged copy. Replaces a file
+/// already at `to` (a clip rendered again, F9.1).
 pub fn place(from: &Path, to: &Path, hash: Option<&str>) -> Result<(), ErrorCode> {
-    place_detailed(from, to, hash).map_err(|(code, _)| code)
+    place_inner(from, to, hash, true).map_err(|(code, _)| code)
 }
 
-/// [`place`] with what went wrong, in words, for the job's error detail.
+/// [`place`] that never replaces a file already at `to`: the media folder
+/// may hold a file this job did not write (REVIEW_ASTRA B2).
+pub fn place_new(from: &Path, to: &Path, hash: Option<&str>) -> Result<(), ErrorCode> {
+    place_inner(from, to, hash, false).map_err(|(code, _)| code)
+}
+
+/// [`place_new`] with what went wrong, in words, for the job's error detail.
 pub fn place_detailed(
     from: &Path,
     to: &Path,
     hash: Option<&str>,
 ) -> Result<(), (ErrorCode, String)> {
+    place_inner(from, to, hash, false)
+}
+
+/// The name a copy to another drive is written under until it verifies, so
+/// a file under the final name is always whole (REVIEW_ASTRA B6).
+pub fn part_path(to: &Path) -> PathBuf {
+    let name = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    to.with_file_name(format!(".{name}.part"))
+}
+
+fn place_inner(
+    from: &Path,
+    to: &Path,
+    hash: Option<&str>,
+    replace: bool,
+) -> Result<(), (ErrorCode, String)> {
     let io = |what: &str, p: &Path, e: &std::io::Error| {
         (storage::io_code(e), format!("{what} {}: {e}", p.display()))
     };
+    let taken = |p: &Path| {
+        (
+            ErrorCode::PathNotWritable,
+            format!("A different file is already at {}", p.display()),
+        )
+    };
+    if !replace && std::fs::symlink_metadata(to).is_ok() {
+        return Err(taken(to));
+    }
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| io("Can't create folder", dir, &e))?;
     }
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, to).map_err(|e| {
-        let _ = std::fs::remove_file(to);
+    // Another drive: copy under a temporary name, check it, then rename.
+    let part = part_path(to);
+    let _ = std::fs::remove_file(&part);
+    std::fs::copy(from, &part).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
         io("Can't copy the file to", to, &e)
     })?;
     let ok_size = std::fs::metadata(from).map(|m| m.len()).ok()
-        == std::fs::metadata(to).map(|m| m.len()).ok();
+        == std::fs::metadata(&part).map(|m| m.len()).ok();
     let ok_hash = match hash {
         None => true,
         Some(h) => {
-            vv_import::import::sha256(to, &AtomicBool::new(false))
+            vv_import::import::sha256(&part, &AtomicBool::new(false))
                 .ok()
                 .flatten()
                 .as_deref()
@@ -474,12 +528,20 @@ pub fn place_detailed(
         }
     };
     if !(ok_size && ok_hash) {
-        let _ = std::fs::remove_file(to);
+        let _ = std::fs::remove_file(&part);
         return Err((
             ErrorCode::MediaCorrupt,
             "The copy in the media folder didn't match the downloaded file".to_owned(),
         ));
     }
+    if !replace && std::fs::symlink_metadata(to).is_ok() {
+        let _ = std::fs::remove_file(&part);
+        return Err(taken(to));
+    }
+    std::fs::rename(&part, to).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        io("Can't move the file to", to, &e)
+    })?;
     let _ = std::fs::remove_file(from);
     Ok(())
 }
@@ -513,20 +575,24 @@ fn publish<S: Store>(w: &Work<'_, S>, asset: &MediaAsset, attempt: &crate::auth:
 }
 
 /// A file an earlier attempt placed but never published. If it is still
-/// there and still verifies, publish it; otherwise forget it and download
-/// again. `Some(true)` when the job is finished.
+/// there and still verifies (and, when the checkpoint says, has the size
+/// and SHA-256 the download had), publish it; otherwise forget it and
+/// download again. `Some(true)` when the job is finished.
 fn adopt_placed<S: Store>(
     w: &Work<'_, S>,
     media: &vv_import::MediaTools,
     item_id: &str,
     root_id: &str,
     storage_ref: &str,
+    expect: Option<(i64, &str)>,
 ) -> Option<bool> {
     let cx = w.cx;
     let root = cx
         .store
         .read(|c| repo::get_storage_root(c, root_id).ok().flatten())?;
     let path = vv_import::fsutil::resolve_ref(Path::new(&root.path), storage_ref);
+    // A copy to another drive that was cut short.
+    let _ = std::fs::remove_file(part_path(&path));
     let already = cx
         .store
         .read(|c| repo::asset_at(c, root_id, storage_ref).ok().flatten());
@@ -537,6 +603,14 @@ fn adopt_placed<S: Store>(
     let Ok(mut asset) = verify(media, item_id, root_id, &path) else {
         return Some(false);
     };
+    if let Some((size, hash)) = expect {
+        if asset.size_bytes != Some(size) || asset.content_hash.as_deref() != Some(hash) {
+            // Not the file that was downloaded: it belongs to no asset, and
+            // the staged download stays for the next attempt.
+            let _ = std::fs::remove_file(&path);
+            return Some(false);
+        }
+    }
     // Keep the asset id the file is named after.
     if let Some(id) = Path::new(storage_ref).file_stem().and_then(|s| s.to_str()) {
         asset.id = id.to_owned();
@@ -550,14 +624,42 @@ fn adopt_placed<S: Store>(
     }
 }
 
+/// Thumbnails for up to four items that have none. FFmpeg runs without the
+/// library's writer: only finding the items and recording each frame take
+/// it, so notes, cancels and other jobs' heartbeats are not held up
+/// (REVIEW_ASTRA B8; as the local import does it).
 fn thumbnail_after<S: Store>(cx: &Context<S>, media: &vv_import::MediaTools) {
-    cx.store.write(|c| {
-        if let Ok(cache) =
-            vv_import::thumbnail::ensure_cache_root(c, cx.clock.as_ref(), &cx.dirs.cache)
-        {
-            let _ = vv_import::thumbnail::generate_missing(c, cx.clock.as_ref(), media, &cache, 4);
-        }
+    use vv_import::thumbnail::{prepare, record, render};
+    let clock = cx.clock.as_ref();
+    let todo = cx.store.write(|c| {
+        let cache = vv_import::thumbnail::ensure_cache_root(c, clock, &cx.dirs.cache).ok()?;
+        let ids = repo::items_missing_thumbnail(c, 4).ok()?;
+        let prepared: Vec<_> = ids
+            .iter()
+            .filter_map(|id| prepare(c, clock, &cache, id).ok())
+            .collect();
+        Some(prepared)
     });
+    for p in todo.unwrap_or_default() {
+        let Ok(size) = render(media, &p) else {
+            continue;
+        };
+        cx.store.write(|c| {
+            // Another thumbnailer may have finished this item meanwhile.
+            let still_missing = c
+                .query_row(
+                    "SELECT thumbnail_asset_id IS NULL FROM library_item WHERE id = ?1",
+                    [&p.item_id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .unwrap_or(false);
+            if still_missing {
+                let _ = record(c, clock, media, p, size);
+            } else {
+                let _ = std::fs::remove_file(p.output());
+            }
+        });
+    }
 }
 
 /// Removes a finished or cancelled job's partial files (the user's

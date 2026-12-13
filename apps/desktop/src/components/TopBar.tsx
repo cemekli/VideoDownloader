@@ -42,8 +42,8 @@ export const TopBar = forwardRef<
         <input
           ref={searchRef}
           type="search"
-          aria-label="Search library"
-          placeholder="Search titles, notes, creators…"
+          aria-label={t("topbar.search_label")}
+          placeholder={t("topbar.search_placeholder")}
           value={p.text}
           onChange={(e) => p.onText(e.target.value)}
           onKeyDown={(e) => {
@@ -57,7 +57,7 @@ export const TopBar = forwardRef<
         />
         {p.urlSuggestion && (
           <button type="button" id="url-suggestion" className="search-suggestion" onClick={p.onAcceptSuggestion} data-testid="url-suggestion">
-            <span aria-hidden="true">＋</span> Save this link as a bookmark <kbd>Enter</kbd>
+            <span aria-hidden="true">＋</span> {t("topbar.save_link")} <kbd>Enter</kbd>
           </button>
         )}
       </div>

@@ -2808,3 +2808,44 @@ fn highlight_commands_match_contract() {
     assert_same_shape(&cl, &spec("clear_highlight_api"), "clear_highlight_api");
     assert!(cl["api"].is_null());
 }
+
+#[test]
+fn commands_without_a_happy_path_here_still_take_the_contract_arguments() {
+    // REVIEW_ASTRA S2: these need a live engine, a model file or a save
+    // dialog, so the happy path is covered elsewhere (engine tests, e2e).
+    // Called with the contract's own arguments, each must get past argument
+    // parsing and answer with a domain error; a renamed argument must not.
+    let d = tempfile::tempdir().unwrap();
+    let (app, item) = app_with_library(d.path());
+    let w = window(&app, "main");
+    let c = contract();
+    let args = |cmd: &str| c["commands"][cmd]["args"].clone();
+    let domain = |cmd: &str, a: Value| -> Value {
+        let e = invoke(&w, cmd, a, app_origin()).expect_err(cmd);
+        assert!(e["code"].is_string(), "{cmd}: not a domain error: {e}");
+        assert_same_shape(&e, &with_nulls_of(&e, &c["domainError"]), cmd);
+        e
+    };
+    // No engine in the mock app.
+    let e = domain("verify_session", args("verify_session"));
+    assert_eq!(e["code"], "TOOL_MISSING");
+    // Not installed.
+    let e = domain("verify_model", args("verify_model"));
+    assert_eq!(e["code"], "MODEL_MISSING");
+    // An item with no such transcript segment: refused before any dialog.
+    let mut a = args("export_note");
+    a["itemId"] = json!(item);
+    domain("export_note", a);
+
+    for (cmd, bad) in [
+        ("verify_session", json!({ "sessionId": "x" })),
+        ("verify_model", json!({ "model_id": "whisper-base" })),
+        ("export_note", json!({ "item_id": item, "segmentIds": [] })),
+    ] {
+        let e = invoke(&w, cmd, bad, app_origin()).expect_err(cmd);
+        assert!(
+            !e["code"].is_string(),
+            "{cmd}: a renamed argument must be refused: {e}"
+        );
+    }
+}

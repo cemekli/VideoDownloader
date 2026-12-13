@@ -6,36 +6,54 @@
 //! the step is written to `storage_move_step` only after the file work it
 //! names is done:
 //!
-//! 1. copy to `<target>/.videovault-moving/<asset-id>` (`copied`);
+//! 1. copy to `<target>/.videovault-moving/<asset-id>.<generation>`
+//!    (`copied`);
 //! 2. size and SHA-256 equal the source's (`verified`; a source without a
 //!    hash is hashed first);
-//! 3. rename into its final place, then in one transaction point the asset
-//!    at the new root (`switched`). Before this commit the database names
-//!    the old copy, after it the new one;
+//! 3. rename into its final place, never over a file that is already there,
+//!    then in one transaction point the asset at the new root (`switched`).
+//!    Before this commit the database names the old copy, after it the new
+//!    one;
 //! 4. delete the old copy (`cleaned`; `cleanup_pending` when that fails,
 //!    retried at the next start).
 //!
 //! A restart picks up where the rows say: `copied` is verified again,
 //! `verified` finishes the switch (the renamed file is found and checked),
-//! `switched` is cleaned. A cancel stops between assets: switched ones stay
+//! `switched` is cleaned. A cancel stops between steps: switched ones stay
 //! in the new root, the rest in the old one, and both roots stay
 //! registered. New downloads keep going to the old root until the move
 //! succeeds; then the target becomes the active root.
+//!
+//! What keeps the last good copy (REVIEW_ASTRA B1–B5):
+//! - an old copy is deleted only after the copy the database names now has
+//!   the recorded size and SHA-256, also after a restart and in the
+//!   start-up retry; if it doesn't, the asset goes back to the old copy;
+//! - a file at the target that this job did not write is never replaced or
+//!   deleted: the job stops with an error and both files stay;
+//! - the step rows are written in one transaction, and missing ones are
+//!   added on the next attempt; the job succeeds only when every asset in
+//!   the payload is done;
+//! - a source whose bytes no longer match the record stops the job, and a
+//!   copy that fails to verify is tried at most [`MAX_COPIES`] times;
+//! - every step is written only while this attempt still holds the job,
+//!   and long copies and hashes renew the lease.
 
 use crate::context::{Context, Store};
-use crate::download::place;
+use crate::download::place_new;
 use crate::storage;
 use crate::worker::{Stop, Work};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use vv_domain::error::ErrorCode;
-use vv_persistence::jobs::{self, JobKind, Lease, NewJob, Progress};
+use vv_persistence::jobs::{self, JobError, JobKind, Lease, NewJob, Progress};
 use vv_persistence::library::repo;
-use vv_persistence::rusqlite::{params, Connection, OptionalExtension};
+use vv_persistence::rusqlite::{self, params, Connection, OptionalExtension};
 use vv_persistence::settings;
 
 pub const MOVING_DIR: &str = ".videovault-moving";
+/// Copies of one asset that may fail to verify before the job gives up.
+pub const MAX_COPIES: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,55 +147,48 @@ struct Row {
     size: Option<i64>,
 }
 
-fn load_rows(c: &Connection, job_id: &str) -> Vec<Row> {
-    let Ok(mut st) = c.prepare(
+/// The job's step rows. A failed read is an error, never "nothing to do".
+fn load_rows(c: &Connection, job_id: &str) -> rusqlite::Result<Vec<Row>> {
+    let mut st = c.prepare(
         "SELECT asset_id, step, source_ref, target_ref, content_hash, size_bytes FROM storage_move_step WHERE job_id = ?1 ORDER BY rowid",
-    ) else {
-        return Vec::new();
-    };
-    st.query_map([job_id], |r| {
+    )?;
+    let rows = st.query_map([job_id], |r| {
         let step: String = r.get(1)?;
         Ok(Row {
             asset_id: r.get(0)?,
-            step: Step::parse(&step).unwrap_or(Step::Pending),
+            step: Step::parse(&step).ok_or(rusqlite::Error::InvalidQuery)?,
             source_ref: r.get(2)?,
             target_ref: r.get(3)?,
             hash: r.get(4)?,
             size: r.get(5)?,
         })
-    })
-    .map(|rows| rows.flatten().collect())
-    .unwrap_or_default()
+    })?;
+    rows.collect()
 }
 
-fn set_step(
-    c: &Connection,
-    job_id: &str,
-    row: &Row,
-    now: i64,
-) -> vv_persistence::rusqlite::Result<usize> {
+fn set_step(c: &Connection, job_id: &str, row: &Row, now: i64) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE storage_move_step SET step = ?3, content_hash = ?4, size_bytes = ?5, updated_at = ?6 WHERE job_id = ?1 AND asset_id = ?2",
         params![job_id, row.asset_id, row.step.as_str(), row.hash, row.size, now],
     )
 }
 
-/// Writes the step rows once, at the first attempt.
-fn init_rows(
-    c: &Connection,
-    job_id: &str,
-    p: &MovePayload,
-    now: i64,
-) -> vv_persistence::rusqlite::Result<()> {
-    let have: i64 = c.query_row(
-        "SELECT count(*) FROM storage_move_step WHERE job_id = ?1",
-        [job_id],
-        |r| r.get(0),
-    )?;
-    if have > 0 {
-        return Ok(());
-    }
+/// Writes a step row for every asset of the payload that has none yet, in
+/// the caller's transaction. Rows already there are left as they are, so an
+/// attempt cut short while writing them is completed, not taken as done.
+fn init_rows(c: &Connection, job_id: &str, p: &MovePayload, now: i64) -> rusqlite::Result<()> {
     for id in &p.asset_ids {
+        let have = c
+            .query_row(
+                "SELECT 1 FROM storage_move_step WHERE job_id = ?1 AND asset_id = ?2",
+                params![job_id, id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if have {
+            continue;
+        }
         let a: Option<(String, Option<String>, Option<i64>)> = c
             .query_row(
                 "SELECT storage_ref, content_hash, size_bytes FROM media_asset WHERE id = ?1 AND storage_root_id = ?2",
@@ -198,23 +209,55 @@ fn init_rows(
     Ok(())
 }
 
+/// Every asset of the payload has a finished step row.
+fn all_done(c: &Connection, job_id: &str, p: &MovePayload) -> rusqlite::Result<bool> {
+    let rows = load_rows(c, job_id)?;
+    Ok(p.asset_ids
+        .iter()
+        .all(|id| rows.iter().any(|r| &r.asset_id == id && r.step.done())))
+}
+
 fn sha(p: &Path) -> Option<String> {
     vv_import::import::sha256(p, &AtomicBool::new(false))
         .ok()
         .flatten()
 }
 
+/// `p` is a file with `size` bytes and SHA-256 `hash`. Without a recorded
+/// hash nothing can be shown to match.
 fn file_matches(p: &Path, size: Option<i64>, hash: Option<&str>) -> bool {
     let Ok(md) = std::fs::metadata(p) else {
         return false;
     };
-    if size.is_some_and(|s| s != md.len() as i64) {
+    if !md.is_file() || size.is_some_and(|s| s != md.len() as i64) {
         return false;
     }
     match hash {
         Some(h) => sha(p).as_deref() == Some(h),
         None => false,
     }
+}
+
+/// Something is at `p` (a file, a folder or a dangling link).
+fn occupied(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+/// Why one asset's move stopped.
+enum Halt {
+    /// Cancel, pause, Offline or a lost lease: [`Work::end_stopped`].
+    Stop,
+    Error(ErrorCode, Option<String>),
+}
+
+impl From<ErrorCode> for Halt {
+    fn from(c: ErrorCode) -> Self {
+        Halt::Error(c, None)
+    }
+}
+
+fn redacted(s: String) -> Option<String> {
+    Some(vv_ytdlp::redact::redact(&s))
 }
 
 pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
@@ -242,12 +285,21 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
         w.end_error(code, None);
         return;
     }
-    let now = cx.now();
-    if cx.store.write(|c| init_rows(c, w.id(), &p, now)).is_err() {
-        w.end_error(ErrorCode::InternalError, None);
-        return;
-    }
-    let rows = cx.store.read(|c| load_rows(c, w.id()));
+    let (id, g, now) = (w.id().to_owned(), w.generation(), cx.now());
+    let rows = cx.store.write(|c| {
+        jobs::while_held(c, &id, g, |tx| {
+            init_rows(tx, &id, &p, now)?;
+            Ok(load_rows(tx, &id)?)
+        })
+    });
+    let rows = match rows {
+        Ok(r) => r,
+        Err(JobError::Stale) => return, // the new holder goes on
+        Err(_) => {
+            w.end_error(ErrorCode::InternalError, None);
+            return;
+        }
+    };
     let total = rows.len() as i64;
     let moving = dst_dir.join(MOVING_DIR);
     let mut done = rows.iter().filter(|r| r.step.done()).count() as i64;
@@ -266,51 +318,100 @@ pub fn run<S: Store>(cx: &Context<S>, lease: Lease) {
         );
     };
     report(done, true);
+    let dirs = Dirs {
+        src: &src_dir,
+        dst: &dst_dir,
+        moving: &moving,
+        src_root_id: &src.id,
+        dst_root_id: &dst.id,
+    };
     for mut row in rows {
         if row.step.done() {
             continue;
         }
-        if w.should_stop() {
-            w.end_stopped(w.stopped().unwrap_or(Stop::Cancel));
-            return;
-        }
-        if let Err(code) = move_one(cx, &w, &mut row, &src_dir, &dst_dir, &moving, &dst.id) {
-            w.end_error(code, None);
-            return;
+        match move_one(cx, &w, &mut row, &dirs) {
+            Ok(()) => {}
+            Err(Halt::Stop) => {
+                w.end_stopped(w.stopped().unwrap_or(Stop::Lost));
+                return;
+            }
+            Err(Halt::Error(code, msg)) => {
+                w.end_error(code, msg.as_deref());
+                return;
+            }
         }
         done += 1;
         report(done, false);
     }
     let _ = std::fs::remove_dir(&moving);
-    let (id, g, now) = (w.id().to_owned(), w.generation(), cx.now());
+    let now = cx.now();
     let target = p.target_root_id.clone();
-    let _ = cx.store.write(|c| {
+    let r = cx.store.write(|c| {
         jobs::succeed_with(c, &id, g, now, |tx| {
+            // Only when every asset of the payload is done (B3).
+            if !all_done(tx, &id, &p)? {
+                return Err(JobError::Invalid("move incomplete"));
+            }
             settings::set_download_root(tx, &target, now)
-                .map_err(|_| jobs::JobError::Invalid("settings"))?;
+                .map_err(|_| JobError::Invalid("settings"))?;
             Ok(())
         })
     });
+    if matches!(r, Err(JobError::Invalid("move incomplete"))) {
+        w.end_error(ErrorCode::InternalError, Some("not every file was moved"));
+        return;
+    }
     cx.events.job_changed(&id, None);
+}
+
+struct Dirs<'a> {
+    src: &'a Path,
+    dst: &'a Path,
+    moving: &'a Path,
+    src_root_id: &'a str,
+    dst_root_id: &'a str,
+}
+
+/// Staged copies of `asset` other than `keep`: left by earlier attempts.
+fn remove_stale_staged(moving: &Path, asset: &str, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(moving) else {
+        return;
+    };
+    let dotted = format!("{asset}.");
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if (name == asset || name.starts_with(&dotted)) && e.path() != keep {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn move_one<S: Store>(
     cx: &Context<S>,
     w: &Work<'_, S>,
     row: &mut Row,
-    src_dir: &Path,
-    dst_dir: &Path,
-    moving: &Path,
-    dst_root_id: &str,
-) -> Result<(), ErrorCode> {
-    let src = vv_import::fsutil::resolve_ref(src_dir, &row.source_ref);
-    let staged = moving.join(&row.asset_id);
-    let fin = vv_import::fsutil::resolve_ref(dst_dir, &row.target_ref);
-    let save = |row: &Row| {
+    d: &Dirs<'_>,
+) -> Result<(), Halt> {
+    let src = vv_import::fsutil::resolve_ref(d.src, &row.source_ref);
+    // One name per attempt: a worker that lost the job can't touch this
+    // attempt's copy (B5).
+    let staged = d
+        .moving
+        .join(format!("{}.{}", row.asset_id, w.generation()));
+    let fin = vv_import::fsutil::resolve_ref(d.dst, &row.target_ref);
+    let (id, g) = (w.id().to_owned(), w.generation());
+    // Every step is written only while this attempt holds the job.
+    let save = |row: &Row| -> Result<(), Halt> {
         let now = cx.now();
-        cx.store
-            .write(|c| set_step(c, w.id(), row, now))
-            .map_err(|_| ErrorCode::InternalError)
+        match cx
+            .store
+            .write(|c| jobs::while_held(c, &id, g, |tx| Ok(set_step(tx, &id, row, now)?)))
+        {
+            Ok(_) => Ok(()),
+            Err(JobError::Stale) => Err(Halt::Stop),
+            Err(_) => Err(ErrorCode::InternalError.into()),
+        }
     };
     // The asset may have been deleted while the job waited.
     let exists = cx
@@ -319,19 +420,41 @@ fn move_one<S: Store>(
         .is_some();
     if !exists {
         row.step = Step::Skipped;
-        return save(row).map(|_| ());
+        return save(row);
     }
+    let mut copies = 0u32;
+    // `fin` was checked by this run just before the switch; after a restart
+    // it is checked again before the old copy goes (B1).
+    let mut fin_checked = false;
     loop {
+        if matches!(row.step, Step::Pending | Step::Copied | Step::Verified) && w.should_stop() {
+            return Err(Halt::Stop);
+        }
         match row.step {
             Step::Pending => {
+                remove_stale_staged(d.moving, &row.asset_id, &staged);
                 if row.hash.is_none() {
-                    row.hash = Some(sha(&src).ok_or(ErrorCode::FileMissing)?);
+                    row.hash = Some(w.keep_alive(|| sha(&src)).ok_or(ErrorCode::FileMissing)?);
                 }
-                if row.size.is_none() {
-                    row.size = std::fs::metadata(&src).ok().map(|m| m.len() as i64);
+                let len = std::fs::metadata(&src)
+                    .map_err(|_| ErrorCode::FileMissing)?
+                    .len() as i64;
+                match row.size {
+                    None => row.size = Some(len),
+                    // The file changed since it was recorded (B4).
+                    Some(s) if s != len => {
+                        return Err(Halt::Error(
+                            ErrorCode::MediaCorrupt,
+                            redacted(format!(
+                                "{} changed since it was added; it was not moved",
+                                src.display()
+                            )),
+                        ))
+                    }
+                    Some(_) => {}
                 }
-                std::fs::create_dir_all(moving).map_err(|e| storage::io_code(&e))?;
-                std::fs::copy(&src, &staged).map_err(|e| {
+                std::fs::create_dir_all(d.moving).map_err(|e| storage::io_code(&e))?;
+                w.keep_alive(|| std::fs::copy(&src, &staged)).map_err(|e| {
                     let _ = std::fs::remove_file(&staged);
                     if src.exists() {
                         storage::io_code(&e)
@@ -339,66 +462,150 @@ fn move_one<S: Store>(
                         ErrorCode::FileMissing
                     }
                 })?;
+                copies += 1;
                 row.step = Step::Copied;
                 save(row)?;
             }
             Step::Copied => {
-                if file_matches(&staged, row.size, row.hash.as_deref()) {
+                if w.keep_alive(|| file_matches(&staged, row.size, row.hash.as_deref())) {
                     row.step = Step::Verified;
                 } else {
                     let _ = std::fs::remove_file(&staged);
+                    // A source that no longer matches its record is never
+                    // copied again and again (B4).
+                    if !w.keep_alive(|| file_matches(&src, row.size, row.hash.as_deref())) {
+                        return Err(Halt::Error(
+                            ErrorCode::MediaCorrupt,
+                            redacted(format!(
+                                "{} doesn't match its recorded size and checksum; it was not moved",
+                                src.display()
+                            )),
+                        ));
+                    }
+                    if copies >= MAX_COPIES {
+                        return Err(Halt::Error(
+                            ErrorCode::MediaCorrupt,
+                            redacted(format!(
+                                "The copy of {} didn't verify after {MAX_COPIES} tries",
+                                src.display()
+                            )),
+                        ));
+                    }
                     row.step = Step::Pending;
                 }
                 save(row)?;
             }
             Step::Verified => {
-                if !fin.is_file() {
+                if occupied(&fin) {
+                    // Ours, from an attempt that renamed it but stopped
+                    // before the switch, only if it is the same file (B2).
+                    if !w.keep_alive(|| file_matches(&fin, row.size, row.hash.as_deref())) {
+                        return Err(Halt::Error(
+                            ErrorCode::PathNotWritable,
+                            redacted(format!(
+                                "A different file is already at {}; nothing was replaced",
+                                fin.display()
+                            )),
+                        ));
+                    }
+                    let _ = std::fs::remove_file(&staged);
+                } else {
                     if !staged.is_file() {
                         row.step = Step::Pending;
                         save(row)?;
                         continue;
                     }
-                    place(&staged, &fin, row.hash.as_deref())?;
+                    w.keep_alive(|| place_new(&staged, &fin, row.hash.as_deref()))?;
                 }
-                if !file_matches(&fin, row.size, row.hash.as_deref()) {
-                    let _ = std::fs::remove_file(&fin);
-                    row.step = Step::Pending;
-                    save(row)?;
-                    continue;
-                }
+                fin_checked = true;
                 let now = cx.now();
+                let switched = Row {
+                    step: Step::Switched,
+                    ..row.clone()
+                };
                 let r = cx.store.write(|c| {
-                    let tx = c.transaction()?;
-                    repo::relocate_asset(
-                        &tx,
-                        &row.asset_id,
-                        dst_root_id,
-                        &row.target_ref,
-                        row.size,
-                    )
-                    .map_err(|_| vv_persistence::rusqlite::Error::InvalidQuery)?;
-                    set_step(
-                        &tx,
-                        w.id(),
-                        &Row {
-                            step: Step::Switched,
-                            ..row.clone()
-                        },
-                        now,
-                    )?;
-                    tx.commit()
+                    jobs::while_held(c, &id, g, |tx| {
+                        repo::relocate_asset(
+                            tx,
+                            &row.asset_id,
+                            d.dst_root_id,
+                            &row.target_ref,
+                            row.size,
+                        )
+                        .map_err(|_| JobError::Invalid("relocate"))?;
+                        set_step(tx, &id, &switched, now)?;
+                        Ok(())
+                    })
                 });
-                r.map_err(|_| ErrorCode::InternalError)?;
-                row.step = Step::Switched;
+                match r {
+                    Ok(()) => row.step = Step::Switched,
+                    Err(JobError::Stale) => return Err(Halt::Stop),
+                    Err(_) => return Err(ErrorCode::InternalError.into()),
+                }
             }
             Step::Switched => {
-                row.step = match std::fs::remove_file(&src) {
-                    Ok(()) => Step::Cleaned,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Step::Cleaned,
-                    Err(_) => Step::CleanupPending,
+                let (size, hash) = (row.size, row.hash.clone());
+                if !fin_checked && !w.keep_alive(|| file_matches(&fin, size, hash.as_deref())) {
+                    // The copy the database names is gone or damaged: keep
+                    // the old one and point the asset back at it (B1).
+                    if !w.keep_alive(|| file_matches(&src, size, hash.as_deref())) {
+                        return Err(Halt::Error(
+                            ErrorCode::MediaCorrupt,
+                            redacted(format!(
+                                "Neither {} nor {} matches the recorded checksum; nothing was deleted",
+                                src.display(),
+                                fin.display()
+                            )),
+                        ));
+                    }
+                    let now = cx.now();
+                    let back = Row {
+                        step: Step::Pending,
+                        ..row.clone()
+                    };
+                    let r = cx.store.write(|c| {
+                        jobs::while_held(c, &id, g, |tx| {
+                            repo::relocate_asset(
+                                tx,
+                                &row.asset_id,
+                                d.src_root_id,
+                                &row.source_ref,
+                                row.size,
+                            )
+                            .map_err(|_| JobError::Invalid("relocate"))?;
+                            set_step(tx, &id, &back, now)?;
+                            Ok(())
+                        })
+                    });
+                    match r {
+                        Ok(()) => {}
+                        Err(JobError::Stale) => return Err(Halt::Stop),
+                        Err(_) => return Err(ErrorCode::InternalError.into()),
+                    }
+                    // The damaged copy was this job's own (the database
+                    // named it); the source is whole, so it goes.
+                    if fin.is_file() {
+                        let _ = std::fs::remove_file(&fin);
+                    }
+                    row.step = Step::Pending;
+                    continue;
+                }
+                // After a restart the old file must still be the one that
+                // was copied; anything else there is not this job's (B1).
+                let ours = fin_checked
+                    || !src.exists()
+                    || w.keep_alive(|| file_matches(&src, size, hash.as_deref()));
+                row.step = if !ours {
+                    Step::Cleaned
+                } else {
+                    match std::fs::remove_file(&src) {
+                        Ok(()) => Step::Cleaned,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Step::Cleaned,
+                        Err(_) => Step::CleanupPending,
+                    }
                 };
-                if let Some(d) = src.parent() {
-                    let _ = std::fs::remove_dir(d); // only when empty
+                if let Some(dir) = src.parent() {
+                    let _ = std::fs::remove_dir(dir); // only when empty
                 }
                 save(row)?;
                 return Ok(());
@@ -408,31 +615,89 @@ fn move_one<S: Store>(
     }
 }
 
-/// Start-up: old copies whose delete failed are tried again (§13.1).
-pub fn retry_cleanups(c: &Connection, now: i64) -> usize {
+/// An old copy whose delete failed, with what its asset points at now.
+#[derive(Debug, Clone)]
+pub struct Cleanup {
+    job_id: String,
+    asset_id: String,
+    old: PathBuf,
+    /// The asset's current file; `None` when the asset is gone.
+    current: Option<PathBuf>,
+    size: Option<i64>,
+    hash: Option<String>,
+}
+
+/// Start-up, step 1 (database): the old copies still to delete (§13.1).
+pub fn pending_cleanups(c: &Connection) -> Vec<Cleanup> {
     let Ok(mut st) = c.prepare(
-        "SELECT s.job_id, s.asset_id, r.path, s.source_ref FROM storage_move_step s JOIN storage_root r ON r.id = s.source_root_id WHERE s.step = 'cleanup_pending'",
+        "SELECT s.job_id, s.asset_id, r.path, s.source_ref, s.size_bytes, s.content_hash, cr.path, a.storage_ref \
+         FROM storage_move_step s JOIN storage_root r ON r.id = s.source_root_id \
+         LEFT JOIN media_asset a ON a.id = s.asset_id \
+         LEFT JOIN storage_root cr ON cr.id = a.storage_root_id \
+         WHERE s.step = 'cleanup_pending'",
     ) else {
-        return 0;
+        return Vec::new();
     };
-    let rows: Vec<(String, String, String, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .map(|r| r.flatten().collect())
-        .unwrap_or_default();
-    let mut n = 0;
-    for (job, asset, root, sref) in rows {
-        let f = vv_import::fsutil::resolve_ref(Path::new(&root), &sref);
-        let gone = match std::fs::remove_file(&f) {
-            Ok(()) => true,
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        };
-        if gone {
-            let _ = c.execute(
-                "UPDATE storage_move_step SET step = 'cleaned', updated_at = ?3 WHERE job_id = ?1 AND asset_id = ?2",
-                params![job, asset, now],
-            );
-            n += 1;
+    st.query_map([], |r| {
+        let old_root: String = r.get(2)?;
+        let old_ref: String = r.get(3)?;
+        let cur_root: Option<String> = r.get(6)?;
+        let cur_ref: Option<String> = r.get(7)?;
+        Ok(Cleanup {
+            job_id: r.get(0)?,
+            asset_id: r.get(1)?,
+            old: vv_import::fsutil::resolve_ref(Path::new(&old_root), &old_ref),
+            current: cur_root
+                .zip(cur_ref)
+                .map(|(root, sref)| vv_import::fsutil::resolve_ref(Path::new(&root), &sref)),
+            size: r.get(4)?,
+            hash: r.get(5)?,
+        })
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
+}
+
+/// Start-up, step 2 (files, no database): deletes the old copy only while
+/// the asset's current file has the recorded size and SHA-256 (B1). An old
+/// file that is no longer the copied one is left alone. `true` when
+/// nothing is left to do.
+pub fn finish_cleanup(x: &Cleanup) -> bool {
+    if !occupied(&x.old) {
+        return true;
+    }
+    if let Some(cur) = &x.current {
+        if cur == &x.old || !file_matches(cur, x.size, x.hash.as_deref()) {
+            return false;
+        }
+        if !file_matches(&x.old, x.size, x.hash.as_deref()) {
+            return true; // not the copy this move made: kept
         }
     }
-    n
+    match std::fs::remove_file(&x.old) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Start-up, step 3 (database): records the finished clean-ups.
+pub fn mark_cleaned(c: &Connection, done: &[Cleanup], now: i64) -> usize {
+    done.iter()
+        .filter(|x| {
+            c.execute(
+                "UPDATE storage_move_step SET step = 'cleaned', updated_at = ?3 WHERE job_id = ?1 AND asset_id = ?2",
+                params![x.job_id, x.asset_id, now],
+            )
+            .is_ok()
+        })
+        .count()
+}
+
+/// The three steps in one go, holding `c` throughout (tests).
+pub fn retry_cleanups(c: &Connection, now: i64) -> usize {
+    let done: Vec<Cleanup> = pending_cleanups(c)
+        .into_iter()
+        .filter(finish_cleanup)
+        .collect();
+    mark_cleaned(c, &done, now)
 }

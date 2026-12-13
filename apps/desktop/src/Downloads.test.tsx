@@ -156,6 +156,28 @@ describe("Downloads", () => {
     await waitFor(() => expect(screen.queryByTestId("queue-indicator")).toBeNull(), SLOW);
   });
 
+  it("keys pressed in the Download dialog stay in it: Delete keeps the item, Ctrl+K keeps focus (§9.4, REVIEW_ASTRA S1)", async () => {
+    const user = userEvent.setup();
+    const client = createFixtureClient();
+    render(<App client={client} />);
+    await user.click(await screen.findByTestId("nav-all"));
+    const before = (await cards()).length;
+    const inspector = await openInspector("0002");
+    await user.click(await within(inspector).findByTestId("inspector-download"));
+    const dialog = await screen.findByTestId("download-dialog");
+    const button = within(dialog).getByTestId("download-start");
+    button.focus();
+    await user.keyboard("{Delete}");
+    await user.keyboard("{Control>}k{/Control}");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId("search-input")).not.toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("download-dialog")).toBeNull());
+    expect(await cards()).toHaveLength(before);
+    expect(screen.getByTestId("inspector")).toBeVisible();
+    expect(screen.queryByText(/to Recently removed/)).toBeNull();
+  });
+
   it("is empty with a hint before the first download", async () => {
     const user = userEvent.setup();
     render(<App client={createFixtureClient()} />);

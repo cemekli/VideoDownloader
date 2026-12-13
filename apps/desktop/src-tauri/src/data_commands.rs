@@ -689,7 +689,8 @@ pub async fn restore_backup<R: Runtime>(
     app: AppHandle<R>,
     request: RestoreRequest,
 ) -> Result<RestoreResult, DomainError> {
-    blocking(app, move |st| {
+    let a = app.clone();
+    let (result, offline) = blocking(app, move |st| {
         let lib = st.get()?;
         let dir = lib.backup_dir();
         let path = match (&request.name, &request.token) {
@@ -711,15 +712,23 @@ pub async fn restore_backup<R: Runtime>(
                 |r| r.get(0),
             )
             .map_err(|_| internal("restore-count"))?;
-        Ok(RestoreResult {
+        let offline = settings::offline_mode(&lib.reader()?).map_err(lib_err("settings-read"))?;
+        Ok((RestoreResult {
             items: rep.summary.items,
             removed: rep.summary.removed,
             pre_restore_backup: rep.pre_restore_backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             migrated: rep.migrated,
             media_missing,
-        })
+        }, offline))
     })
-    .await
+    .await?;
+    // The restored Offline Mode reaches the running engine as a settings
+    // change does: waiting network jobs are held or released, running ones
+    // stop (DATA-05, REVIEW_ASTRA B7). The UI reloads its settings.
+    if let Some(e) = a.try_state::<crate::engine::EngineState>() {
+        e.set_offline(offline);
+    }
+    Ok(result)
 }
 
 /// Offline Mode check for anything that would use the network (DATA-05).
