@@ -13,7 +13,7 @@ import { formatBytes, formatDate, formatDuration } from "../format";
 import { KIND_LABEL, LOCAL_STATE, PLATFORM_LABEL, orgErrorMessage } from "../labels";
 import { StateBadge, Thumbnail } from "./ItemCard";
 import { useOnline } from "../hooks/useEnv";
-import { t } from "../i18n";
+import { t, tn } from "../i18n";
 
 type State = { status: "idle" } | { status: "loading"; id: string } | { status: "error"; id: string; code: string } | { status: "ready"; detail: ItemDetail };
 
@@ -111,6 +111,7 @@ export function Inspector({
   highlights?: HighlightClient & TranscriptClient;
 }) {
   const [state, setState] = useState<State>({ status: "idle" });
+  const [retryKey, setRetryKey] = useState(0);
   const panel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -127,21 +128,26 @@ export function Inspector({
     return () => {
       live = false;
     };
-  }, [client, itemId, refreshKey]);
+  }, [client, itemId, refreshKey, retryKey]);
 
   useEffect(() => {
     if (drawer) panel.current?.focus();
   }, [drawer]);
 
   const body = (() => {
-    if (selectedCount > 1) return <p className="muted">{selectedCount} items selected.</p>;
-    if (state.status === "idle") return <p className="muted">{emptyHint ?? "Select an item to see its details."}</p>;
-    if (state.status === "loading") return <p role="status">Loading details…</p>;
+    if (selectedCount > 1) return <p className="muted">{tn("inspector.selected", selectedCount)}</p>;
+    if (state.status === "idle") return <p className="muted">{emptyHint ?? t("inspector.empty")}</p>;
+    if (state.status === "loading") return <p role="status">{t("inspector.loading")}</p>;
     if (state.status === "error")
+      // A failed read changed nothing; the same item can be asked for again
+      // without changing the selection (REVIEW_ASTRA S4).
       return (
-        <p role="alert">
-          Could not load the details ({state.code}).
-        </p>
+        <div role="alert" data-testid="inspector-error">
+          <p>{t("inspector.load_failed", { code: state.code })}</p>
+          <button type="button" onClick={() => setRetryKey((k) => k + 1)} data-testid="inspector-retry">
+            {t("inspector.retry")}
+          </button>
+        </div>
       );
     return <Details detail={state.detail} client={client} collections={collections} actions={actions} downloadJob={downloadJob} transcripts={transcripts} moments={moments} meaningMoments={meaningMoments} screenMoments={screenMoments} suggestions={suggestions} screenText={screenText} highlights={highlights} onSaved={(detail) => setState({ status: "ready", detail })} />;
   })();

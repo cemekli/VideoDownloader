@@ -335,6 +335,58 @@ fn a_crash_between_placing_the_file_and_the_commit_is_finished_on_restart() {
 }
 
 #[test]
+fn a_copy_cut_short_before_the_commit_is_never_published() {
+    // REVIEW_ASTRA B6, SPEC §14.3: the copy to the media drive was cut off;
+    // ffprobe may still read its header, but it isn't the downloaded file.
+    let Some(media) = media_tools() else { return };
+    let lib = library(Setup {
+        media: Some(media),
+        ..Setup::fake()
+    });
+    let item = lib.save("https://fake.test/notfound");
+    let now = lib.clock.now_ms();
+    let job = lib.write(|c| download::enqueue(c, &item, PresetId::Best, now).unwrap().id);
+    let lease = lib
+        .write(|c| jobs::claim(c, "old-run", &[jobs::JobKind::Download], 2, false, now))
+        .unwrap()
+        .unwrap();
+    let root = lib.write(|c| {
+        vv_engine::storage::active_media_root(c, lib.clock.as_ref(), &lib.cx().dirs).unwrap()
+    });
+    let whole = std::fs::read(repo_root().join("tests/fixtures/media/mp4-h264-aac.mp4")).unwrap();
+    let hash = {
+        let t = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(t.path(), &whole).unwrap();
+        vv_import::import::sha256(t.path(), &Default::default())
+            .unwrap()
+            .unwrap()
+    };
+    // The whole download is still in staging.
+    let staging = download::staging_dir(&lib.cx().dirs.staging, &job);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("v.mp4"), &whole).unwrap();
+    let sref = format!("media/{item}/{}.mp4", new_id());
+    let file = vv_import::fsutil::resolve_ref(Path::new(&root.path), &sref);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, &whole[..whole.len() * 9 / 10]).unwrap();
+    lib.write(|c| {
+        jobs::set_checkpoint(
+            c,
+            &job,
+            lease.generation,
+            Some(&format!("placed:{}/{sref}#{}:{hash}", root.id, whole.len())),
+            now,
+        )
+        .unwrap()
+    });
+    lib.engine.reconcile();
+    lib.run();
+    assert_ne!(lib.job(&job).status, JobStatus::Succeeded);
+    assert!(originals(&lib, &item).is_empty(), "nothing Ready");
+    assert!(!file.exists(), "the torn copy belongs to no asset");
+}
+
+#[test]
 fn a_canary_in_tool_errors_reaches_no_db_row_event_or_export() {
     let lib = library(Setup::fake());
     let item = lib.save("https://fake.test/canary-error");

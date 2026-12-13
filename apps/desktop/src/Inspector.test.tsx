@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Inspector } from "./components/Inspector";
 import { createFixtureClient } from "./ipc/client";
 import { fixtureRecords } from "./ipc/fixture";
@@ -44,5 +44,27 @@ describe("Details panel sections", () => {
       await new Promise((r) => setTimeout(r, 50));
       expect(screen.getAllByTestId("inspector-transcripts")).toHaveLength(1);
     }
+  });
+});
+
+describe("Details panel errors", () => {
+  it("a failed read can be tried again for the same item (REVIEW_ASTRA S4)", async () => {
+    const base = createFixtureClient();
+    const video = fixtureRecords().find((r) => !r.removed)!;
+    let calls = 0;
+    const client = {
+      ...base,
+      getItem: async (id: string) => {
+        calls++;
+        if (calls === 1) throw { code: "INTERNAL_ERROR", message: "x" };
+        return base.getItem(id);
+      },
+    };
+    render(<Inspector client={client} itemId={video.id} selectedCount={1} drawer={false} onClose={() => {}} />);
+    const err = await screen.findByTestId("inspector-error");
+    expect(err).toHaveTextContent("Nothing was changed");
+    fireEvent.click(screen.getByTestId("inspector-retry"));
+    await waitFor(() => expect(screen.queryByTestId("inspector-error")).toBeNull());
+    expect(calls).toBe(2);
   });
 });

@@ -1,3 +1,5 @@
+import { getLocale } from "./i18n";
+
 /** Formats a duration for cards. Unknown (null) is shown as an em dash, never "0:00". */
 export function formatDuration(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms < 0) return "—";
@@ -30,7 +32,9 @@ export function formatBytes(n: number | null): string {
     v /= 1024;
     u++;
   }
-  return `${u === 0 ? v : v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
+  const digits = u === 0 ? 0 : v < 10 ? 1 : 0;
+  const num = new Intl.NumberFormat(getLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(v);
+  return `${num} ${units[u]}`;
 }
 
 /** Calendar date in the user's locale, in UTC so tests are stable. */
